@@ -40,13 +40,19 @@ usuarios_db          pedidos_db                    ingressos_db
 Artifact Registry: imagens · Secret Manager: senha do banco e chave JWT · Cloud Logging: logs de todos
 ```
 
+**Acesso.** Só `frontend` e `api-gateway` aceitam chamadas anônimas da internet (o Gateway se protege
+com JWT; só `/api/auth/**` é pública). `usuarios-service`, `ingressos-service` e `pedidos-service` são
+**privados**: o Cloud Run recusa com 403 quem não traz um token de identidade do Google, e só a conta de
+serviço `ticket-wizard-run` tem `roles/run.invoker` neles. O Gateway e o `pedidos-service` anexam o token
+a cada chamada gRPC (`TokenDeIdentidade`, no `cliente-grpc`), obtido do servidor de metadados do Cloud Run.
+
 | Módulo              | Papel                                                                          | Onde roda        |
 |---------------------|--------------------------------------------------------------------------------|------------------|
-| `frontend`          | Interface web (HTML/CSS/JS puros) servida por nginx; só chama `/api/*`          | Cloud Run        |
-| `api-gateway`       | Spring Boot: filtro JWT, validação, status HTTP, tradução JSON ⇄ Protobuf       | Cloud Run        |
-| `usuarios-service`  | gRPC: cadastro e autenticação (hash PBKDF2), papéis                            | Cloud Run        |
-| `ingressos-service` | gRPC: categorias, estoque e emissão de ingressos (idempotente)                 | Cloud Run        |
-| `pedidos-service`   | gRPC: pedidos; cliente do `ingressos-service`; reprocessa pedidos pendentes    | Cloud Run        |
+| `frontend`          | Interface web (HTML/CSS/JS puros) servida por nginx; só chama `/api/*`          | Cloud Run (público) |
+| `api-gateway`       | Spring Boot: filtro JWT, validação, status HTTP, tradução JSON ⇄ Protobuf       | Cloud Run (público) |
+| `usuarios-service`  | gRPC: cadastro e autenticação (hash PBKDF2), papéis                            | Cloud Run (privado) |
+| `ingressos-service` | gRPC: categorias, estoque e emissão de ingressos (idempotente)                 | Cloud Run (privado) |
+| `pedidos-service`   | gRPC: pedidos; cliente do `ingressos-service`; reprocessa pedidos pendentes    | Cloud Run (privado) |
 | `contratos-grpc`    | Contratos `.proto` e classes geradas (`usuarios`, `ingressos`, `pedidos`)      | biblioteca       |
 | `cliente-grpc`      | Lado cliente do gRPC: canal TLS/texto puro, retentativas, disjuntor            | biblioteca       |
 | `base-servicos`     | Servidor gRPC, conexão com Cloud SQL/PostgreSQL, Flyway, falha simulada        | biblioteca       |
@@ -66,7 +72,7 @@ Artifact Registry: imagens · Secret Manager: senha do banco e chave JWT · Clou
 | **Disjuntor (circuit breaker)** | Gateway (um por serviço) e pedidos → ingressos | Depois de 3 chamadas seguidas sem resposta, abre por 20 s e responde na hora, sem esperar timeouts. Depois deixa passar uma chamada de teste; se der certo, fecha. |
 | **Degradação controlada** | `pedidos-service` | Com o `ingressos-service` fora do ar, o pedido é aceito como **PENDENTE** (HTTP 202) em vez de dar erro. |
 | **Reprocessamento** | `pedidos-service` | A cada 15 s, uma tarefa em segundo plano reenvia os pedidos PENDENTES (com o mesmo `pedido_id`). Quando o serviço volta, eles viram CONFIRMADO sem o usuário comprar de novo. |
-| **Escalonamento e reinício gerenciados** | Cloud Run | Instância que trava ou fica sem memória (`ExitOnOutOfMemoryError`) é substituída; uma instância mínima evita partida a frio. |
+| **Escalonamento e reinício gerenciados** | Cloud Run | Instância que trava ou fica sem memória (`ExitOnOutOfMemoryError`) é substituída; escala de 0 a 3 instâncias; a primeira requisição depois de um período ocioso inclui a partida a frio da JVM. |
 
 Para a demonstração, a variável `FALHA_SIMULADA_PERCENTUAL` (0 a 100) faz um serviço recusar
 essa porcentagem das chamadas com `UNAVAILABLE`: 50 simula instabilidade, 100 simula o serviço caído.
@@ -118,14 +124,14 @@ gcloud config set project <ID-DO-PROJETO>
 ./infra/gcp/02-build.sh              # Cloud Build: constrói as 5 imagens e publica no Artifact Registry
 ./infra/gcp/03-deploy.sh             # Cloud Run: implanta na ordem e liga as URLs entre os serviços
 ./infra/gcp/05-remover-vms.sh        # fim da migração: exclui as VMs das fases anteriores
-./infra/gcp/urls.sh                  # tabela com as URLs HTTPS públicas
+./infra/gcp/urls.sh                  # tabela com as URLs HTTPS e o tipo de acesso de cada serviço
 ```
 
 | Script | Faz |
 |---|---|
 | `01-preparar-projeto.sh` | Ativa as APIs; cria o repositório `ticket-wizard` no Artifact Registry, a instância Cloud SQL `ticket-wizard-db` (PostgreSQL 16, `db-f1-micro`) com os bancos `usuarios_db`, `ingressos_db` e `pedidos_db`, os segredos `ticket-db-senha` e `ticket-jwt-secret` (valores aleatórios) e a conta de serviço `ticket-wizard-run` com só `cloudsql.client` e acesso aos dois segredos. Pode ser executado de novo. |
 | `02-build.sh` | `gcloud builds submit` com o [`cloudbuild.yaml`](cloudbuild.yaml). Com `--local`, usa o Docker da máquina. |
-| `03-deploy.sh` | `gcloud run deploy` dos cinco serviços. Serviços gRPC com `--use-http2`; o pedidos-service com CPU sempre alocada (reprocessador). |
+| `03-deploy.sh` | `gcloud run deploy` dos cinco serviços, todos de 0 a 3 instâncias. Serviços gRPC com `--use-http2` e `--no-allow-unauthenticated` (a conta de serviço recebe `run.invoker` em cada um); o pedidos-service com CPU sempre alocada (reprocessador). |
 | `04-simular-falha.sh N` | Muda `FALHA_SIMULADA_PERCENTUAL` do `ingressos-service` para N (gera nova revisão). |
 | `05-remover-vms.sh` | Lista e, com confirmação, exclui as VMs do Compute Engine. |
 
@@ -140,7 +146,7 @@ Variáveis e secrets**.
 | Variável | Serviços | Valor no GCP |
 |---|---|---|
 | `CLOUD_SQL_INSTANCE` | os três serviços gRPC | `<projeto>:southamerica-east1:ticket-wizard-db` |
-| `DB_NAME`, `DB_USER`, `DB_POOL_SIZE` | os três serviços gRPC | `<servico>_db`, `ticket`, `3` |
+| `DB_NAME`, `DB_USER`, `DB_POOL_SIZE` | os três serviços gRPC | `<servico>_db`, `ticket`, `2` |
 | `DB_PASSWORD` | os três serviços gRPC | segredo `ticket-db-senha` (Secret Manager) |
 | `INGRESSOS_SERVICE_HOST` | pedidos-service, api-gateway | URL `https://ingressos-service-....run.app` |
 | `USUARIOS_SERVICE_HOST`, `PEDIDOS_SERVICE_HOST` | api-gateway | URLs dos serviços |
@@ -192,6 +198,18 @@ resource.type="cloud_run_revision"
 **Sem VMs.** Compute Engine → Instâncias de VM vazio, ou `gcloud compute instances list`
 (saída `Listed 0 items.`).
 
+**Serviços privados.** Uma chamada direta a um serviço gRPC, sem token, é recusada pelo Cloud Run:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://usuarios-service-....run.app/   # 403
+```
+
+No console, Cloud Run → `usuarios-service` → **Segurança**: "Exigir autenticação". Já o `frontend` e o
+`api-gateway` aceitam acesso público.
+
+**Antes de apresentar.** Os serviços escalam a zero: faça login, abra o catálogo e "Meus pedidos" para
+acordar os três serviços (a primeira chamada paga a partida a frio da JVM).
+
 ## Execução local (Docker Compose)
 
 O mesmo conjunto de imagens, com PostgreSQL em contêiner no lugar do Cloud SQL:
@@ -219,9 +237,13 @@ JWT_SECRET=... java -jar api-gateway/target/api-gateway-1.0.0-SNAPSHOT.jar
 
 ## Limitações conhecidas
 
-- Os serviços gRPC aceitam chamadas sem autenticação (`--allow-unauthenticated`) para o Gateway
-  chegar até eles pela URL pública. O próximo passo seria exigir IAM (`roles/run.invoker`) e enviar
-  um token de identidade em cada chamada.
+- O Gateway é público (protegido por JWT) porque o nginx do frontend o chama sem token do Google.
+  Torná-lo privado exigiria rede VPC ou um intermediário que assine tokens para o nginx.
+- Todos os serviços escalam a zero. Com o `pedidos-service` sem instância ativa, o reprocessador não
+  roda: pedidos PENDENTES só são concluídos quando alguma chamada (por exemplo, a tela "Meus pedidos")
+  reativar o serviço. Para garantir o reprocessamento, use `--min-instances 1` nele.
+- A primeira requisição depois de um período ocioso paga a partida a frio da JVM (alguns segundos); antes
+  de uma demonstração, faça login e abra o catálogo e "Meus pedidos" para acordar os três serviços.
 - Sem limite de tentativas no login e sem renovação de token (expira em 1 hora).
 - O papel (`COMPRADOR`/`ORGANIZADOR`) é escolhido no cadastro.
 - Os três bancos usam o mesmo usuário PostgreSQL (`ticket`); a separação é por banco, não por credencial.

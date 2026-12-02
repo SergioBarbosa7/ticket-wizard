@@ -90,7 +90,8 @@ O caminho crítico é a compra: Gateway → `pedidos-service` → `ingressos-ser
    de 30 s (índice parcial `idx_pedidos_pendentes`) e chama `EmitirIngressos` de novo, com o mesmo `pedido_id`.
    As transições `PENDENTE → CONFIRMADO/FALHOU` têm `WHERE status = 'PENDENTE'`, então a requisição original e o
    reprocessador nunca fecham o mesmo pedido duas vezes. No Cloud Run o serviço roda com CPU sempre alocada
-   (`--no-cpu-throttling`) e uma instância mínima, para a tarefa continuar entre requisições.
+   (`--no-cpu-throttling`), para a tarefa continuar entre requisições. Como ele escala a zero, a tarefa só roda
+   enquanto houver instância ativa; a tela "Meus pedidos" consulta o serviço enquanto houver pendentes.
 6. **Plataforma.** O Cloud Run substitui instâncias que caem, escala por demanda e só manda tráfego para a revisão
    nova depois que ela sobe. Na parada (SIGTERM) os serviços marcam a checagem de saúde gRPC como encerrada,
    param o reprocessador e terminam as chamadas em andamento.
@@ -107,8 +108,13 @@ de saúde nunca é afetada.
   HTTP/2 sem TLS (h2c) na porta `$PORT` do contêiner. O cliente (`CanalGrpc`) usa TLS quando o endereço é
   `https://...` ou termina em `:443`, e texto puro no compose.
 - **Banco.** Conector oficial do Cloud SQL (`postgres-socket-factory`): autentica com a conta de serviço do Cloud
-  Run e criptografa a conexão; a instância não precisa de IP liberado. Pool de 3 conexões por instância e até
-  2 instâncias por serviço, dentro do limite de 25 conexões do `db-f1-micro`.
+  Run e criptografa a conexão; a instância não precisa de IP liberado. Pool de 2 conexões por instância e de 0 a 3
+  instâncias por serviço (3 x 3 x 2 = 18), dentro do limite de 25 conexões do `db-f1-micro`.
+- **Acesso.** Só o frontend e o Gateway são públicos. Os três serviços gRPC são implantados com
+  `--no-allow-unauthenticated`: o Cloud Run responde 403 a quem não traz um token de identidade do Google, e só
+  a conta de serviço `ticket-wizard-run` tem `roles/run.invoker` neles. O `CanalGrpc` anexa o token (audiência =
+  URL do serviço de destino, obtido do servidor de metadados e guardado por 50 min) a toda chamada em canal TLS;
+  no compose (texto puro) não há token. O Gateway segue público porque o nginx não assina tokens do Google.
 - **Frontend.** nginx faz o proxy de `/api/*` para a URL do Gateway (mesma origem para o navegador, sem CORS).
   `PORT` e `GATEWAY_URL` entram pelo `envsubst` da imagem oficial.
 - **Configuração.** Só por variáveis de ambiente, editáveis no console do Cloud Run; os segredos vêm do

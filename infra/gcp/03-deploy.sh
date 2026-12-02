@@ -8,10 +8,20 @@ source "$(dirname "$0")/config.sh"
 # Cloud Run, na aba "Variáveis e secrets" de cada serviço.
 COMUM=(--region "$REGIAO" --platform managed --service-account "$CONTA_SERVICO" --quiet)
 
-# Serviços gRPC: HTTP/2 de ponta a ponta (--use-http2), Cloud SQL via conector,
-# senha do banco vinda do Secret Manager. Uma instância sempre ligada para evitar a
-# partida a frio da JVM na apresentação. Até 2 instâncias por serviço, com 3 conexões
-# cada: cabe no limite de 25 conexões do Cloud SQL db-f1-micro.
+# Só o frontend e o api-gateway são públicos. Os serviços gRPC exigem IAM: o Cloud Run recusa
+# (403) quem não apresenta um token de identidade, e só a conta de serviço do sistema tem o
+# papel run.invoker neles. O gateway e o pedidos-service enviam o token (cliente-grpc).
+restringir_a_conta_de_servico() {
+  local servico=$1
+  gcloud run services remove-iam-policy-binding "$servico" --region "$REGIAO" \
+    --member allUsers --role roles/run.invoker --quiet >/dev/null 2>&1 || true
+  gcloud run services add-iam-policy-binding "$servico" --region "$REGIAO" \
+    --member "serviceAccount:${CONTA_SERVICO}" --role roles/run.invoker --quiet >/dev/null
+}
+
+# Serviços gRPC: HTTP/2 de ponta a ponta (--use-http2), Cloud SQL via conector, senha do
+# banco vinda do Secret Manager. Escalam de 0 a 3 instâncias; com 2 conexões por instância,
+# 3 serviços x 3 instâncias x 2 = 18, dentro do limite de 25 do Cloud SQL db-f1-micro.
 implantar_grpc() {
   local servico=$1 banco=$2 variaveis_extras=${3:-}
   shift $(( $# < 3 ? $# : 3 ))
@@ -19,12 +29,13 @@ implantar_grpc() {
   gcloud run deploy "$servico" "${COMUM[@]}" \
     --image "$(imagem "$servico")" \
     --use-http2 \
-    --allow-unauthenticated \
+    --no-allow-unauthenticated \
     --cpu 1 --memory 512Mi --cpu-boost \
-    --min-instances 1 --max-instances 2 \
-    --set-env-vars "CLOUD_SQL_INSTANCE=${CONEXAO_SQL},DB_NAME=${banco},DB_USER=${USUARIO_BANCO},DB_POOL_SIZE=3${variaveis_extras}" \
+    --min-instances 0 --max-instances 3 \
+    --set-env-vars "CLOUD_SQL_INSTANCE=${CONEXAO_SQL},DB_NAME=${banco},DB_USER=${USUARIO_BANCO},DB_POOL_SIZE=2${variaveis_extras}" \
     --set-secrets "DB_PASSWORD=${SEGREDO_SENHA_BANCO}:latest" \
     "$@"
+  restringir_a_conta_de_servico "$servico"
 }
 
 implantar_grpc usuarios-service usuarios_db
@@ -32,7 +43,8 @@ implantar_grpc ingressos-service ingressos_db
 URL_INGRESSOS=$(url_do_servico ingressos-service)
 
 # O pedidos-service tem uma tarefa em segundo plano (reprocessar pedidos PENDENTES):
-# CPU sempre alocada, mesmo fora das requisições.
+# CPU sempre alocada, mesmo fora das requisições. Como escala a zero, a tarefa só roda
+# enquanto houver instância ativa (a tela "Meus pedidos" consulta o serviço enquanto há pendentes).
 implantar_grpc pedidos-service pedidos_db ",INGRESSOS_SERVICE_HOST=${URL_INGRESSOS}" \
   --no-cpu-throttling
 
@@ -56,7 +68,7 @@ gcloud run deploy api-gateway "${COMUM[@]}" \
   --image "$(imagem api-gateway)" \
   --allow-unauthenticated \
   --cpu 1 --memory 768Mi --cpu-boost \
-  --min-instances 1 --max-instances 3 \
+  --min-instances 0 --max-instances 3 \
   --set-env-vars "^@^USUARIOS_SERVICE_HOST=${URL_USUARIOS}@INGRESSOS_SERVICE_HOST=${URL_INGRESSOS}@PEDIDOS_SERVICE_HOST=${URL_PEDIDOS}@CORS_ORIGINS=${ORIGENS_CORS}" \
   --set-secrets "JWT_SECRET=${SEGREDO_JWT}:latest"
 URL_GATEWAY=$(url_do_servico api-gateway)

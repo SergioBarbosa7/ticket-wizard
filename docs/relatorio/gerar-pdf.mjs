@@ -4,7 +4,8 @@
 //
 // O Cloud Run dá a cada serviço a URL https://<servico>-<numero-do-projeto>.<regiao>.run.app
 // (o número aparece em `gcloud projects describe <id> --format "value(projectNumber)"`).
-// Sem argumentos, as URLs saem como modelo a preencher. Precisa do Edge ou do Chrome instalado.
+// Sem argumentos, as URLs saem como modelo a preencher. Precisa do Edge ou do Chrome instalado
+// (ou do caminho de um deles em NAVEGADOR).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +33,7 @@ const temporario = path.join(os.tmpdir(), 'relatorio-fase-3-preenchido.html');
 fs.writeFileSync(temporario, html);
 
 const navegadores = [
+  process.env.NAVEGADOR,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -39,7 +41,7 @@ const navegadores = [
   '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ];
-const navegador = navegadores.find((caminho) => fs.existsSync(caminho));
+const navegador = navegadores.find((caminho) => caminho && fs.existsSync(caminho));
 if (!navegador) {
   console.error('Edge ou Chrome não encontrado.');
   process.exit(1);

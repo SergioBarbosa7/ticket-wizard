@@ -86,8 +86,14 @@ public class IngressoServiceImpl extends IngressoServiceGrpc.IngressoServiceImpl
         EmitirIngressosResponse resposta = Transacao.executar(dataSource, conexao -> {
             // Idempotência: o mesmo pedido_id nunca emite duas vezes. Uma chamada repetida
             // (retentativa ou reprocessamento) recebe os ingressos da primeira emissão.
-            if (pedidoId != null && !emissoes.reservar(conexao, pedidoId, categoriaId, quantidade)) {
-                return repetirEmissao(conexao, pedidoId);
+            if (pedidoId != null) {
+                // A emissão tem chave estrangeira para a categoria: sem esta checagem, uma categoria
+                // inexistente estouraria como erro interno (502) em vez de NOT_FOUND (404).
+                categorias.buscar(conexao, categoriaId)
+                          .orElseThrow(() -> Erros.naoEncontrado("Categoria não encontrada."));
+                if (!emissoes.reservar(conexao, pedidoId, categoriaId, quantidade)) {
+                    return repetirEmissao(conexao, pedidoId);
+                }
             }
 
             var atualizada = categorias.baixarEstoque(conexao, categoriaId, quantidade);

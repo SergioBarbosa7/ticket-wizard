@@ -12,6 +12,7 @@ import java.util.Locale;
 //   https://ingressos-service-xyz.a.run.app      -> TLS na porta 443 (URL copiada do console)
 // No Cloud Run o tráfego externo só entra por HTTPS na 443; o serviço recebe HTTP/2
 // sem TLS (h2c) na porta $PORT, porque o próprio Google termina o TLS.
+// Todo canal com TLS leva o token de identidade do Google: os serviços do Cloud Run são privados.
 public final class CanalGrpc {
 
     private CanalGrpc() {
@@ -21,7 +22,8 @@ public final class CanalGrpc {
         Alvo alvo = interpretar(endereco);
         ManagedChannelBuilder<?> builder = ManagedChannelBuilder.forTarget(alvo.hostEPorta());
         if (alvo.tls()) {
-            builder.useTransportSecurity();
+            builder.useTransportSecurity()
+                   .intercept(new TokenDeIdentidade(alvo.audiencia()));
         } else {
             builder.usePlaintext();
         }
@@ -51,5 +53,8 @@ public final class CanalGrpc {
     }
 
     record Alvo(String hostEPorta, boolean tls) {
+        String audiencia() {
+            return "https://" + hostEPorta.substring(0, hostEPorta.lastIndexOf(':'));
+        }
     }
 }

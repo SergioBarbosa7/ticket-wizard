@@ -36,7 +36,7 @@
   figure { margin: 6px 0 8px; break-inside: avoid; text-align: center; }
   figcaption { font-size: 8.8pt; color: #6b7280; margin-top: 2px; }
   .nota { font-size: 9pt; color: #4b5563; }
-  .url { font: 8.6pt Consolas, "Courier New", monospace; word-break: break-all; }
+  .url { font: 8.2pt Consolas, "Courier New", monospace; word-break: break-all; }
   .quebra { break-before: page; }
   .lado { display: flex; gap: 14px; }
   .lado > div { flex: 1; }
@@ -109,6 +109,12 @@ funcionando quando um microsserviço cai.</p>
   <text x="340" y="220" text-anchor="middle" font-size="13" font-weight="bold" fill="#fff">api-gateway</text>
   <text x="340" y="238" text-anchor="middle" font-size="10.5" fill="#cbd5e1">Cloud Run · Spring Boot · JWT</text>
 
+  <!-- Acesso: público ou privado (IAM) -->
+  <rect x="371" y="105" width="56" height="14" rx="7" fill="#2f855a"/>
+  <text x="399" y="115" text-anchor="middle" font-size="9" font-weight="bold" fill="#fff">público</text>
+  <rect x="371" y="191" width="56" height="14" rx="7" fill="#2f855a"/>
+  <text x="399" y="201" text-anchor="middle" font-size="9" font-weight="bold" fill="#fff">público</text>
+
   <!-- gateway -> serviços -->
   <line x1="340" y1="248" x2="340" y2="268" stroke="#2b6cb0" stroke-width="1.6"/>
   <line x1="130" y1="268" x2="550" y2="268" stroke="#2b6cb0" stroke-width="1.6"/>
@@ -134,6 +140,14 @@ funcionando quando um microsserviço cai.</p>
   <line x1="430" y1="319" x2="458" y2="319" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#setaAzul)"/>
   <text x="445" y="288" text-anchor="middle" font-size="9.5" fill="#2b6cb0">gRPC</text>
   <text x="445" y="360" text-anchor="middle" font-size="9.5" fill="#2b6cb0">retentativas · disjuntor · prazo</text>
+
+  <!-- Acesso privado (IAM), por cima das caixas -->
+  <rect x="138" y="287" width="78" height="14" rx="7" fill="#475569"/>
+  <text x="177" y="297" text-anchor="middle" font-size="9" font-weight="bold" fill="#fff">privado · IAM</text>
+  <rect x="350" y="287" width="78" height="14" rx="7" fill="#475569"/>
+  <text x="389" y="297" text-anchor="middle" font-size="9" font-weight="bold" fill="#fff">privado · IAM</text>
+  <rect x="558" y="287" width="78" height="14" rx="7" fill="#475569"/>
+  <text x="597" y="297" text-anchor="middle" font-size="9" font-weight="bold" fill="#fff">privado · IAM</text>
 
   <!-- Cloud SQL -->
   <rect x="24" y="372" width="632" height="94" rx="10" fill="#fff7ed" stroke="#dd6b20" stroke-width="1.4"/>
@@ -169,18 +183,27 @@ funcionando quando um microsserviço cai.</p>
     <text x="581" y="521" text-anchor="middle" font-size="9.5" fill="#6b7280">logs dos 5 serviços</text>
   </g>
 </svg>
-<figcaption>Figura 1: componentes, protocolos e serviços gerenciados do GCP. Todos os retângulos azuis e o escuro são serviços do Cloud Run.</figcaption>
+<figcaption>Figura 1: componentes, protocolos e serviços gerenciados do GCP. Todos os retângulos azuis e o escuro são serviços do Cloud Run; a etiqueta indica quem aceita acesso público e quem exige IAM.</figcaption>
 </figure>
 
 <table>
   <tr><th style="width:24%">Serviço gerenciado</th><th>Uso no Ticket Wizard</th></tr>
-  <tr><td>Cloud Run</td><td>Executa os 5 contêineres com HTTPS automático, escalonamento por demanda (1 a 3 instâncias) e reinício de instâncias com falha. Serviços gRPC com HTTP/2 de ponta a ponta (<code>--use-http2</code>).</td></tr>
+  <tr><td>Cloud Run</td><td>Executa os 5 contêineres com HTTPS automático, escalonamento por demanda (0 a 3 instâncias: ociosos escalam a zero, e a primeira requisição depois disso inclui a partida a frio da JVM) e reinício de instâncias com falha. Serviços gRPC com HTTP/2 de ponta a ponta (<code>--use-http2</code>).</td></tr>
   <tr><td>Cloud SQL (PostgreSQL 16)</td><td>Banco real da aplicação: instância <code>ticket-wizard-db</code> com <code>usuarios_db</code>, <code>ingressos_db</code> e <code>pedidos_db</code>; backups automáticos. Acesso pelo conector oficial (IAM + TLS), sem IP liberado.</td></tr>
   <tr><td>Artifact Registry</td><td>Repositório Docker <code>ticket-wizard</code> com as imagens de cada versão (tag = commit).</td></tr>
   <tr><td>Cloud Build</td><td>Constrói as imagens a partir do <code>cloudbuild.yaml</code> e publica no Artifact Registry.</td></tr>
   <tr><td>Secret Manager</td><td>Senha do banco e chave do JWT, entregues ao Cloud Run como variáveis de ambiente.</td></tr>
-  <tr><td>Cloud Logging · IAM</td><td>Logs de todos os serviços. Conta de serviço própria com só <code>cloudsql.client</code> e leitura dos dois segredos.</td></tr>
+  <tr><td>Cloud Logging · IAM</td><td>Logs de todos os serviços. Conta de serviço própria com só <code>cloudsql.client</code>, leitura dos dois segredos e <code>run.invoker</code> nos três serviços gRPC.</td></tr>
 </table>
+
+<h3>Quem é público e quem é privado</h3>
+<p>Só o <code>frontend</code> e o <code>api-gateway</code> aceitam chamadas anônimas da internet; o Gateway ainda exige JWT em tudo
+menos em <code>/api/auth/**</code>. Os três serviços gRPC são <b>privados</b>: foram implantados com
+<code>--no-allow-unauthenticated</code> e o Cloud Run responde 403 a quem não traz um token de identidade do Google.
+Somente a conta de serviço do sistema tem <code>run.invoker</code> neles. O Gateway e o <code>pedidos-service</code> anexam a cada
+chamada gRPC um token de identidade cuja audiência é a URL do serviço de destino, obtido do servidor de metadados do
+Cloud Run e mantido em cache por 50 minutos (módulo <code>cliente-grpc</code>). No ambiente local (Docker Compose, sem TLS)
+não há token. O Gateway segue público porque o nginx do frontend não assina tokens do Google.</p>
 
 <h3>Fluxo de uma compra</h3>
 <ol>
@@ -212,7 +235,7 @@ sem transação distribuída. A estratégia combina seis mecanismos, de fora par
   <tr><td><b>Emissão idempotente</b></td><td>Um timeout não diz se o servidor gravou. Por isso <code>EmitirIngressos</code> usa o ID do pedido como chave: a transação começa com <code>INSERT INTO emissoes … ON CONFLICT (pedido_id) DO NOTHING</code>. Se a emissão já existe, devolve os mesmos ingressos sem baixar o estoque. Repetir a chamada nunca vende ingresso a mais.</td></tr>
   <tr><td><b>Disjuntor (circuit breaker)</b></td><td>Um por serviço de destino, no Gateway e no <code>pedidos-service</code>. Após 3 chamadas seguidas sem resposta, abre por 20 s e recusa na hora, sem esperar timeouts e sem sobrecarregar o serviço que está voltando. Depois libera uma chamada de teste (meio-aberto): se responder, fecha.</td></tr>
   <tr><td><b>Degradação controlada</b></td><td>Com o <code>ingressos-service</code> fora do ar, a compra não falha: o pedido fica guardado como PENDENTE e o Gateway responde <b>202 Accepted</b>. O frontend avisa o usuário e atualiza “Meus pedidos” sozinho. Telas que dependem do serviço caído mostram 503 com mensagem clara.</td></tr>
-  <tr><td><b>Reprocessamento</b></td><td>Uma tarefa em segundo plano no <code>pedidos-service</code> busca, a cada 15 s, pedidos PENDENTES com mais de 30 s e chama a emissão de novo com o mesmo ID (seguro pela idempotência). As transições usam <code>WHERE status = 'PENDENTE'</code>, então um pedido nunca é fechado duas vezes. No Cloud Run o serviço tem CPU sempre alocada e uma instância mínima.</td></tr>
+  <tr><td><b>Reprocessamento</b></td><td>Uma tarefa em segundo plano no <code>pedidos-service</code> busca, a cada 15 s, pedidos PENDENTES com mais de 30 s e chama a emissão de novo com o mesmo ID (seguro pela idempotência). As transições usam <code>WHERE status = 'PENDENTE'</code>, então um pedido nunca é fechado duas vezes. No Cloud Run o serviço tem CPU sempre alocada; como escala a zero, a tarefa roda enquanto houver instância ativa, e a tela “Meus pedidos”, que consulta o serviço enquanto há pendentes, a mantém ativa.</td></tr>
 </table>
 <p>A plataforma completa a estratégia: o Cloud Run substitui instâncias que caem (a JVM sai em caso de falta de
 memória), escala com a carga e só envia tráfego a uma revisão nova depois que ela sobe. Na parada, os
@@ -243,18 +266,20 @@ criadas pelas migrações Flyway (<code>src/main/resources/db/migration</code>) 
   <tr><th style="width:32%">Script (pasta infra/gcp)</th><th>Função</th></tr>
   <tr><td><code>01-preparar-projeto.sh</code></td><td>APIs, Artifact Registry, Cloud SQL e bancos, segredos, conta de serviço e permissões</td></tr>
   <tr><td><code>02-build.sh</code> + <code>cloudbuild.yaml</code></td><td>Build das 5 imagens no Cloud Build e publicação no Artifact Registry</td></tr>
-  <tr><td><code>03-deploy.sh</code></td><td>Implantação no Cloud Run na ordem das dependências, ligando as URLs</td></tr>
+  <tr><td><code>03-deploy.sh</code></td><td>Implantação no Cloud Run na ordem das dependências, ligando as URLs; serviços gRPC privados com <code>run.invoker</code> só para a conta de serviço</td></tr>
   <tr><td><code>04-simular-falha.sh</code> · <code>05-remover-vms.sh</code></td><td>Injeção de falha para a demonstração · exclusão das VMs das fases anteriores</td></tr>
 </table>
 
-<h2>6. Endereços públicos (HTTPS) no Cloud Run</h2>
+<h2>6. Endereços no Cloud Run (HTTPS)</h2>
+<p>Apenas o frontend e o Gateway são acessíveis pela internet. Os serviços privados respondem 403 a quem não tem token de
+identidade do Google; as URLs abaixo são as que o Gateway e o <code>pedidos-service</code> usam para chamá-los.</p>
 <table>
-  <tr><th style="width:21%">Serviço</th><th style="width:15%">Protocolo</th><th>URL pública</th></tr>
-  <tr><td>frontend</td><td>HTTPS</td><td class="url">{{URL_FRONTEND}}</td></tr>
-  <tr><td>api-gateway</td><td>HTTPS (REST)</td><td class="url">{{URL_GATEWAY}}</td></tr>
-  <tr><td>usuarios-service</td><td>gRPC sobre HTTPS</td><td class="url">{{URL_USUARIOS}}</td></tr>
-  <tr><td>ingressos-service</td><td>gRPC sobre HTTPS</td><td class="url">{{URL_INGRESSOS}}</td></tr>
-  <tr><td>pedidos-service</td><td>gRPC sobre HTTPS</td><td class="url">{{URL_PEDIDOS}}</td></tr>
+  <tr><th style="width:24%">Serviço · acesso</th><th>URL</th></tr>
+  <tr><td>frontend<br><span class="nota">público · HTTPS</span></td><td class="url">{{URL_FRONTEND}}</td></tr>
+  <tr><td>api-gateway<br><span class="nota">público (JWT) · HTTPS REST</span></td><td class="url">{{URL_GATEWAY}}</td></tr>
+  <tr><td>usuarios-service<br><span class="nota">privado (IAM) · gRPC</span></td><td class="url">{{URL_USUARIOS}}</td></tr>
+  <tr><td>ingressos-service<br><span class="nota">privado (IAM) · gRPC</span></td><td class="url">{{URL_INGRESSOS}}</td></tr>
+  <tr><td>pedidos-service<br><span class="nota">privado (IAM) · gRPC</span></td><td class="url">{{URL_PEDIDOS}}</td></tr>
 </table>
 <p class="nota">O banco não tem endereço público: os serviços acessam o Cloud SQL pela conexão
 <code>{{CONEXAO_SQL}}</code>. A VM do Compute Engine usada nas fases anteriores foi excluída
