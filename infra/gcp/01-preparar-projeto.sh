@@ -62,13 +62,24 @@ titulo "Conta de serviço ${CONTA_SERVICO}"
 if ! gcloud iam service-accounts describe "$CONTA_SERVICO" >/dev/null 2>&1; then
   gcloud iam service-accounts create "$CONTA_SERVICO_NOME" --display-name "Ticket Wizard no Cloud Run"
 fi
+# Uma conta recém-criada leva alguns segundos para o IAM reconhecer: tenta de novo.
+com_espera() {
+  local tentativa
+  for tentativa in 1 2 3 4 5 6 7 8 9 10; do
+    "$@" >/dev/null 2>&1 && return 0
+    echo "  aguardando a conta de serviço propagar no IAM (tentativa ${tentativa}/10)..."
+    sleep 10
+  done
+  "$@" >/dev/null
+}
 # Só o necessário: conectar no Cloud SQL e ler os dois segredos.
-gcloud projects add-iam-policy-binding "$PROJETO" \
-  --member "serviceAccount:${CONTA_SERVICO}" --role roles/cloudsql.client --condition None >/dev/null
+com_espera gcloud projects add-iam-policy-binding "$PROJETO" \
+  --member "serviceAccount:${CONTA_SERVICO}" --role roles/cloudsql.client --condition None
 for segredo in "$SEGREDO_SENHA_BANCO" "$SEGREDO_JWT"; do
-  gcloud secrets add-iam-policy-binding "$segredo" \
-    --member "serviceAccount:${CONTA_SERVICO}" --role roles/secretmanager.secretAccessor >/dev/null
+  com_espera gcloud secrets add-iam-policy-binding "$segredo" \
+    --member "serviceAccount:${CONTA_SERVICO}" --role roles/secretmanager.secretAccessor
 done
+echo "Permissões concedidas: cloudsql.client e acesso aos segredos."
 
 titulo "Permissões do Cloud Build"
 # Projetos novos rodam o Cloud Build com a conta padrão do Compute Engine: ela precisa

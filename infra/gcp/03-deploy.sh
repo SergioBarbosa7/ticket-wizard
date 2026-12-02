@@ -39,13 +39,25 @@ implantar_grpc pedidos-service pedidos_db ",INGRESSOS_SERVICE_HOST=${URL_INGRESS
 URL_USUARIOS=$(url_do_servico usuarios-service)
 URL_PEDIDOS=$(url_do_servico pedidos-service)
 
+# O navegador envia o cabeçalho Origin com o endereço do frontend, e o nginx o repassa
+# ao Gateway: sem liberar essa origem no CORS, login e cadastro recebem 403. O Cloud Run
+# atende o frontend em dois endereços: o determinístico (com o número do projeto) e o
+# antigo (com hash, conhecido só depois da primeira implantação do frontend).
+NUMERO_PROJETO=$(gcloud projects describe "$PROJETO" --format 'value(projectNumber)')
+ORIGENS_CORS="https://frontend-${NUMERO_PROJETO}.${REGIAO}.run.app"
+URL_FRONTEND_ATUAL=$(url_do_servico frontend)
+if [[ -n "$URL_FRONTEND_ATUAL" && "$URL_FRONTEND_ATUAL" != "$ORIGENS_CORS" ]]; then
+  ORIGENS_CORS="${ORIGENS_CORS},${URL_FRONTEND_ATUAL}"
+fi
+
 titulo "Cloud Run: api-gateway"
+# "^@^" troca o separador das variáveis para @, porque CORS_ORIGINS tem vírgulas.
 gcloud run deploy api-gateway "${COMUM[@]}" \
   --image "$(imagem api-gateway)" \
   --allow-unauthenticated \
   --cpu 1 --memory 768Mi --cpu-boost \
   --min-instances 1 --max-instances 3 \
-  --set-env-vars "USUARIOS_SERVICE_HOST=${URL_USUARIOS},INGRESSOS_SERVICE_HOST=${URL_INGRESSOS},PEDIDOS_SERVICE_HOST=${URL_PEDIDOS}" \
+  --set-env-vars "^@^USUARIOS_SERVICE_HOST=${URL_USUARIOS}@INGRESSOS_SERVICE_HOST=${URL_INGRESSOS}@PEDIDOS_SERVICE_HOST=${URL_PEDIDOS}@CORS_ORIGINS=${ORIGENS_CORS}" \
   --set-secrets "JWT_SECRET=${SEGREDO_JWT}:latest"
 URL_GATEWAY=$(url_do_servico api-gateway)
 

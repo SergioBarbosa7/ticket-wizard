@@ -26,7 +26,7 @@ COPY --from=camadas /extrair/saida/dependencies/ ./
 COPY --from=camadas /extrair/saida/spring-boot-loader/ ./
 COPY --from=camadas /extrair/saida/snapshot-dependencies/ ./
 COPY --from=camadas /extrair/saida/application/ ./
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -XX:TieredStopAtLevel=1"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -XX:TieredStopAtLevel=1 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"
 USER 10001
 # $PORT no Cloud Run; 8080 por padrão.
 EXPOSE 8080

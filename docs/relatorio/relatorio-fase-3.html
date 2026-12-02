@@ -234,7 +234,7 @@ o jar do Spring Boot é aberto em camadas), então uma mudança de código só r
 build é idêntico nos quatro arquivos: no Cloud Build, as imagens são construídas em sequência e o Maven roda uma
 única vez. A JVM é ajustada para contêiner (<code>MaxRAMPercentage=75</code>, GC serial,
 <code>ExitOnOutOfMemoryError</code>). O frontend usa a imagem <i>nginx-unprivileged</i> em Alpine, com a
-configuração gerada por modelo a partir de <code>PORT</code> e <code>GATEWAY_URL</code>.</p>
+configuração gerada por modelo a partir de <code>PORT</code> e <code>GATEWAY_URL</code>. Tamanho das imagens no Artifact Registry (comprimidas): cerca de 104 MB para cada serviço gRPC, 113 MB para o Gateway e 20 MB para o frontend.</p>
 <p>A configuração é feita só por variáveis de ambiente, definidas no painel do Cloud Run (aba “Variáveis e
 secrets”): a instância do Cloud SQL e o nome do banco de cada serviço, as URLs HTTPS dos serviços de que cada um
 depende e os parâmetros de resiliência. A senha do banco e a chave do JWT vêm do Secret Manager. As tabelas são

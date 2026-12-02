@@ -24,7 +24,7 @@ COPY --from=build /src/pedidos-service/target/lib ./lib
 COPY --from=build /src/pedidos-service/target/pedidos-service-1.0.0-SNAPSHOT.jar app.jar
 # Heap proporcional à memória do contêiner; GC serial (instância com 1 vCPU);
 # sai na hora em caso de falta de memória para o Cloud Run subir outra instância.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -XX:TieredStopAtLevel=1"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError -XX:TieredStopAtLevel=1 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"
 # Sem root dentro do contêiner.
 USER 10001
 # Porta: $PORT no Cloud Run (8080); GRPC_PORT=50052 no docker compose.
