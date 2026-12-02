@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Ticket Wizard — Relatório técnico — Fase 3</title>
+<!--
+  Fonte do relatório em PDF (docs/relatorio-fase-3.pdf). Para gerar de novo:
+    msedge --headless --no-pdf-header-footer --print-to-pdf=docs/relatorio-fase-3.pdf docs/relatorio/relatorio-fase-3.html
+-->
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 17mm 18mm 17mm;
+    @top-left { content: "Ticket Wizard · Relatório técnico · Fase 3"; font: 8.5pt Arial, sans-serif; color: #6b7280; }
+    @top-right { content: "Página " counter(page) " de " counter(pages); font: 8.5pt Arial, sans-serif; color: #6b7280; }
+  }
+  * { box-sizing: border-box; }
+  body { font: 10.2pt/1.42 Arial, Helvetica, sans-serif; color: #1f2937; margin: 0; }
+  h1 { font-size: 21pt; margin: 0 0 2px; color: #14213d; letter-spacing: -.2px; }
+  .subtitulo { color: #4b5563; font-size: 11pt; margin: 0 0 12px; }
+  h2 { font-size: 13pt; color: #14213d; margin: 16px 0 6px; padding-bottom: 3px; border-bottom: 1.5px solid #e5e7eb; break-after: avoid; }
+  h3 { font-size: 10.6pt; color: #14213d; margin: 10px 0 4px; break-after: avoid; }
+  p { margin: 0 0 7px; text-align: justify; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; }
+  li { margin-bottom: 2px; }
+  code { font: 8.9pt Consolas, "Courier New", monospace; background: #f3f4f6; padding: 0 3px; border-radius: 2px; }
+  a { color: #1d4ed8; }
+  table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; font-size: 9.2pt; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
+  .esquerda { text-align: left; }
+  th { background: #14213d; color: #fff; text-align: left; padding: 5px 7px; font-weight: bold; }
+  td { padding: 4px 7px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+  tr:nth-child(even) td { background: #f7f7f5; }
+  .integrantes td:last-child, .integrantes th:last-child { width: 28%; }
+  figure { margin: 6px 0 8px; break-inside: avoid; text-align: center; }
+  figcaption { font-size: 8.8pt; color: #6b7280; margin-top: 2px; }
+  .nota { font-size: 9pt; color: #4b5563; }
+  .url { font: 8.6pt Consolas, "Courier New", monospace; word-break: break-all; }
+  .quebra { break-before: page; }
+  .lado { display: flex; gap: 14px; }
+  .lado > div { flex: 1; }
+</style>
+</head>
+<body>
+
+<h1>Ticket Wizard — Relatório técnico</h1>
+<p class="subtitulo">Trabalho 3 · Fase 3: contêineres e implantação em serviços gerenciados no Google Cloud</p>
+
+<table class="integrantes">
+  <tr><th>Integrantes</th><th>Matrícula</th></tr>
+  <tr><td>Sérgio Natan Costa Barbosa</td><td>202006577</td></tr>
+  <tr><td>Guilherme dos Santos Silva</td><td>202011563</td></tr>
+</table>
+<p class="esquerda"><b>Repositório (código-fonte, Dockerfiles, scripts de build e deploy, migrações):</b>
+  <a href="https://github.com/SergioBarbosa7/ticket-wizard">https://github.com/SergioBarbosa7/ticket-wizard</a></p>
+
+<h2>1. Contexto e motivação</h2>
+<p>O Ticket Wizard é um sistema de venda de ingressos. Organizadores cadastram categorias de ingresso de um
+evento (nome, preço e quantidade) e compradores fazem pedidos, que emitem ingressos individuais. Em venda de
+ingressos, os picos de acesso são curtos e intensos (abertura de vendas) e dois erros são graves: vender mais
+ingressos do que existem e perder um pedido já pago porque uma parte do sistema estava fora do ar.</p>
+<p>Nas fases anteriores o sistema foi dividido em microsserviços Java que conversam por gRPC (Fase 1) e
+ganhou frontend, API Gateway com JWT e PostgreSQL, rodando com Docker Compose em duas VMs do Compute Engine
+(Fase 2). Nesta fase a aplicação deixou as VMs: cada componente virou uma imagem Docker, publicada no Artifact
+Registry e executada no Cloud Run; o banco passou para o Cloud SQL. O provedor cuida de servidores, sistema
+operacional, certificados HTTPS, escalonamento, reinício de instâncias e backups do banco, e o grupo se
+concentra no código. Também foi implementada uma estratégia de tolerância a falhas para a compra continuar
+funcionando quando um microsserviço cai.</p>
+
+<h2>2. Arquitetura</h2>
+<figure>
+<svg viewBox="0 0 680 560" width="640" xmlns="http://www.w3.org/2000/svg" font-family="Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#14213d"/>
+    </marker>
+    <marker id="setaAzul" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2b6cb0"/>
+    </marker>
+    <marker id="setaLaranja" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dd6b20"/>
+    </marker>
+  </defs>
+
+  <!-- Navegador -->
+  <rect x="255" y="8" width="170" height="48" rx="8" fill="#fff" stroke="#14213d" stroke-width="1.6"/>
+  <text x="340" y="29" text-anchor="middle" font-size="13" font-weight="bold" fill="#14213d">Navegador</text>
+  <text x="340" y="46" text-anchor="middle" font-size="10.5" fill="#6b7280">HTML, CSS e JavaScript</text>
+
+  <!-- Limite do GCP -->
+  <rect x="8" y="78" width="664" height="474" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="6 4"/>
+  <text x="22" y="97" font-size="11" font-weight="bold" fill="#475569">Google Cloud · região southamerica-east1 · sem VMs</text>
+
+  <!-- Seta navegador -> frontend -->
+  <line x1="340" y1="56" x2="340" y2="110" stroke="#14213d" stroke-width="1.6" marker-end="url(#seta)"/>
+  <text x="348" y="102" font-size="10.5" fill="#14213d">HTTPS</text>
+
+  <!-- frontend -->
+  <rect x="245" y="112" width="190" height="48" rx="8" fill="#fff" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="340" y="133" text-anchor="middle" font-size="13" font-weight="bold" fill="#14213d">frontend</text>
+  <text x="340" y="150" text-anchor="middle" font-size="10.5" fill="#6b7280">Cloud Run · nginx</text>
+
+  <line x1="340" y1="160" x2="340" y2="196" stroke="#14213d" stroke-width="1.6" marker-end="url(#seta)"/>
+  <text x="348" y="183" font-size="10.5" fill="#14213d">HTTPS · /api/*</text>
+
+  <!-- api-gateway -->
+  <rect x="245" y="198" width="190" height="50" rx="8" fill="#14213d"/>
+  <text x="340" y="220" text-anchor="middle" font-size="13" font-weight="bold" fill="#fff">api-gateway</text>
+  <text x="340" y="238" text-anchor="middle" font-size="10.5" fill="#cbd5e1">Cloud Run · Spring Boot · JWT</text>
+
+  <!-- gateway -> serviços -->
+  <line x1="340" y1="248" x2="340" y2="268" stroke="#2b6cb0" stroke-width="1.6"/>
+  <line x1="130" y1="268" x2="550" y2="268" stroke="#2b6cb0" stroke-width="1.6"/>
+  <line x1="130" y1="268" x2="130" y2="292" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#setaAzul)"/>
+  <line x1="340" y1="268" x2="340" y2="292" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#setaAzul)"/>
+  <line x1="550" y1="268" x2="550" y2="292" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#setaAzul)"/>
+  <text x="440" y="262" font-size="10.5" font-weight="bold" fill="#2b6cb0">gRPC + Protobuf sobre HTTPS (HTTP/2)</text>
+
+  <!-- serviços -->
+  <rect x="40" y="294" width="180" height="50" rx="8" fill="#fff" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="130" y="315" text-anchor="middle" font-size="13" font-weight="bold" fill="#14213d">usuarios-service</text>
+  <text x="130" y="333" text-anchor="middle" font-size="10.5" fill="#6b7280">Cloud Run · gRPC</text>
+
+  <rect x="250" y="294" width="180" height="50" rx="8" fill="#fff" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="340" y="315" text-anchor="middle" font-size="13" font-weight="bold" fill="#14213d">pedidos-service</text>
+  <text x="340" y="333" text-anchor="middle" font-size="10.5" fill="#6b7280">Cloud Run · reprocessador</text>
+
+  <rect x="460" y="294" width="180" height="50" rx="8" fill="#fff" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="550" y="315" text-anchor="middle" font-size="13" font-weight="bold" fill="#14213d">ingressos-service</text>
+  <text x="550" y="333" text-anchor="middle" font-size="10.5" fill="#6b7280">Cloud Run · emissão idempotente</text>
+
+  <!-- pedidos -> ingressos -->
+  <line x1="430" y1="319" x2="458" y2="319" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#setaAzul)"/>
+  <text x="445" y="288" text-anchor="middle" font-size="9.5" fill="#2b6cb0">gRPC</text>
+  <text x="445" y="360" text-anchor="middle" font-size="9.5" fill="#2b6cb0">retentativas · disjuntor · prazo</text>
+
+  <!-- Cloud SQL -->
+  <rect x="24" y="372" width="632" height="94" rx="10" fill="#fff7ed" stroke="#dd6b20" stroke-width="1.4"/>
+  <text x="340" y="456" text-anchor="middle" font-size="11" font-weight="bold" fill="#9a3412">Cloud SQL para PostgreSQL 16 · instância ticket-wizard-db · um banco por serviço</text>
+
+  <line x1="130" y1="344" x2="130" y2="384" stroke="#dd6b20" stroke-width="1.6" marker-end="url(#setaLaranja)"/>
+  <line x1="340" y1="344" x2="340" y2="384" stroke="#dd6b20" stroke-width="1.6" marker-end="url(#setaLaranja)"/>
+  <line x1="550" y1="344" x2="550" y2="384" stroke="#dd6b20" stroke-width="1.6" marker-end="url(#setaLaranja)"/>
+
+  <rect x="60" y="386" width="140" height="42" rx="8" fill="#fdf0e6" stroke="#dd6b20" stroke-width="1.4"/>
+  <text x="130" y="404" text-anchor="middle" font-size="12" font-weight="bold" fill="#14213d">usuarios_db</text>
+  <text x="130" y="420" text-anchor="middle" font-size="9.5" fill="#6b7280">conector Cloud SQL</text>
+  <rect x="270" y="386" width="140" height="42" rx="8" fill="#fdf0e6" stroke="#dd6b20" stroke-width="1.4"/>
+  <text x="340" y="404" text-anchor="middle" font-size="12" font-weight="bold" fill="#14213d">pedidos_db</text>
+  <text x="340" y="420" text-anchor="middle" font-size="9.5" fill="#6b7280">conector Cloud SQL</text>
+  <rect x="480" y="386" width="140" height="42" rx="8" fill="#fdf0e6" stroke="#dd6b20" stroke-width="1.4"/>
+  <text x="550" y="404" text-anchor="middle" font-size="12" font-weight="bold" fill="#14213d">ingressos_db</text>
+  <text x="550" y="420" text-anchor="middle" font-size="9.5" fill="#6b7280">conector Cloud SQL</text>
+
+  <!-- Serviços de apoio -->
+  <g font-size="11">
+    <rect x="24" y="482" width="148" height="56" rx="8" fill="#fff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="98" y="504" text-anchor="middle" font-weight="bold" fill="#14213d">Artifact Registry</text>
+    <text x="98" y="521" text-anchor="middle" font-size="9.5" fill="#6b7280">5 imagens Docker</text>
+    <rect x="185" y="482" width="148" height="56" rx="8" fill="#fff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="259" y="504" text-anchor="middle" font-weight="bold" fill="#14213d">Cloud Build</text>
+    <text x="259" y="521" text-anchor="middle" font-size="9.5" fill="#6b7280">build e publicação</text>
+    <rect x="346" y="482" width="148" height="56" rx="8" fill="#fff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="420" y="504" text-anchor="middle" font-weight="bold" fill="#14213d">Secret Manager</text>
+    <text x="420" y="521" text-anchor="middle" font-size="9.5" fill="#6b7280">senha do banco · chave JWT</text>
+    <rect x="507" y="482" width="148" height="56" rx="8" fill="#fff" stroke="#64748b" stroke-width="1.2"/>
+    <text x="581" y="504" text-anchor="middle" font-weight="bold" fill="#14213d">Cloud Logging</text>
+    <text x="581" y="521" text-anchor="middle" font-size="9.5" fill="#6b7280">logs dos 5 serviços</text>
+  </g>
+</svg>
+<figcaption>Figura 1: componentes, protocolos e serviços gerenciados do GCP. Todos os retângulos azuis e o escuro são serviços do Cloud Run.</figcaption>
+</figure>
+
+<table>
+  <tr><th style="width:24%">Serviço gerenciado</th><th>Uso no Ticket Wizard</th></tr>
+  <tr><td>Cloud Run</td><td>Executa os 5 contêineres com HTTPS automático, escalonamento por demanda (1 a 3 instâncias) e reinício de instâncias com falha. Serviços gRPC com HTTP/2 de ponta a ponta (<code>--use-http2</code>).</td></tr>
+  <tr><td>Cloud SQL (PostgreSQL 16)</td><td>Banco real da aplicação: instância <code>ticket-wizard-db</code> com <code>usuarios_db</code>, <code>ingressos_db</code> e <code>pedidos_db</code>; backups automáticos. Acesso pelo conector oficial (IAM + TLS), sem IP liberado.</td></tr>
+  <tr><td>Artifact Registry</td><td>Repositório Docker <code>ticket-wizard</code> com as imagens de cada versão (tag = commit).</td></tr>
+  <tr><td>Cloud Build</td><td>Constrói as imagens a partir do <code>cloudbuild.yaml</code> e publica no Artifact Registry.</td></tr>
+  <tr><td>Secret Manager</td><td>Senha do banco e chave do JWT, entregues ao Cloud Run como variáveis de ambiente.</td></tr>
+  <tr><td>Cloud Logging · IAM</td><td>Logs de todos os serviços. Conta de serviço própria com só <code>cloudsql.client</code> e leitura dos dois segredos.</td></tr>
+</table>
+
+<h3>Fluxo de uma compra</h3>
+<ol>
+  <li>O frontend envia <code>POST /api/pedidos</code> (categoria, quantidade, token). O nginx repassa ao Gateway por HTTPS.</li>
+  <li>O Gateway valida o JWT (401) e o JSON (400), converte para Protobuf e chama o <code>pedidos-service</code> por gRPC.</li>
+  <li>O <code>pedidos-service</code> grava o pedido como <b>PENDENTE</b> no <code>pedidos_db</code> e chama <code>EmitirIngressos</code> no <code>ingressos-service</code>, enviando o ID do pedido.</li>
+  <li>O <code>ingressos-service</code>, numa transação no <code>ingressos_db</code>, registra a emissão do pedido, baixa o estoque com um <code>UPDATE</code> condicional (nunca negativo) e grava os ingressos.</li>
+  <li>O pedido vira <b>CONFIRMADO</b> (201), <b>FALHOU</b> se não houver estoque (409), ou continua <b>PENDENTE</b> (202) se o <code>ingressos-service</code> estiver fora do ar.</li>
+</ol>
+
+<h2>3. Tecnologias e frameworks</h2>
+<table>
+  <tr><th style="width:20%">Camada</th><th>Tecnologias</th></tr>
+  <tr><td>Frontend</td><td>HTML, CSS e JavaScript puros (módulos ES), sem framework. nginx 1.27 (imagem <i>unprivileged</i>, Alpine) serve os arquivos e faz o proxy de <code>/api/*</code>.</td></tr>
+  <tr><td>API Gateway</td><td>Java 21, Spring Boot 3.5 (Web, Validation, Actuator), JJWT 0.13 (HS256), cliente gRPC.</td></tr>
+  <tr><td>Microsserviços</td><td>Java 21 sem framework: gRPC 1.81 (Netty), Protocol Buffers 3, HikariCP, JDBC, health check gRPC.</td></tr>
+  <tr><td>Resiliência</td><td>Módulo próprio <code>cliente-grpc</code>: retentativa com backoff exponencial e jitter, disjuntor, prazo por chamada.</td></tr>
+  <tr><td>Banco de dados</td><td>PostgreSQL 16 no Cloud SQL; migrações versionadas com Flyway; Cloud SQL Java Connector (<code>postgres-socket-factory</code>).</td></tr>
+  <tr><td>Build e contêineres</td><td>Maven (multimódulo, wrapper), Docker multi-stage com BuildKit, Eclipse Temurin 21 (JDK no build, JRE Alpine na execução), Cloud Build, Docker Compose para o ambiente local.</td></tr>
+</table>
+
+<h2>4. Estratégia de resiliência</h2>
+<p>O caminho crítico é a compra: Gateway → <code>pedidos-service</code> → <code>ingressos-service</code>, com dois bancos e
+sem transação distribuída. A estratégia combina seis mecanismos, de fora para dentro:</p>
+<table>
+  <tr><th style="width:22%">Mecanismo</th><th>Como funciona</th></tr>
+  <tr><td><b>Prazo (deadline)</b></td><td>Toda chamada gRPC tem prazo calculado por chamada: 8 s no Gateway, 25 s em <code>RealizarPedido</code> e 5 s por tentativa do pedidos ao ingressos. Nenhuma thread fica presa a um serviço travado.</td></tr>
+  <tr><td><b>Retentativas automáticas</b></td><td>Até 3 tentativas, só para falhas de infraestrutura (<code>UNAVAILABLE</code>, <code>DEADLINE_EXCEEDED</code>), com espera exponencial (≈300 ms, ≈600 ms) e <i>jitter</i> de 50–100% para os clientes não repetirem todos ao mesmo tempo. Erros de negócio (esgotado, inexistente) voltam na primeira vez. Aplicadas só a operações idempotentes: leituras no Gateway e a emissão de ingressos.</td></tr>
+  <tr><td><b>Emissão idempotente</b></td><td>Um timeout não diz se o servidor gravou. Por isso <code>EmitirIngressos</code> usa o ID do pedido como chave: a transação começa com <code>INSERT INTO emissoes … ON CONFLICT (pedido_id) DO NOTHING</code>. Se a emissão já existe, devolve os mesmos ingressos sem baixar o estoque. Repetir a chamada nunca vende ingresso a mais.</td></tr>
+  <tr><td><b>Disjuntor (circuit breaker)</b></td><td>Um por serviço de destino, no Gateway e no <code>pedidos-service</code>. Após 3 chamadas seguidas sem resposta, abre por 20 s e recusa na hora, sem esperar timeouts e sem sobrecarregar o serviço que está voltando. Depois libera uma chamada de teste (meio-aberto): se responder, fecha.</td></tr>
+  <tr><td><b>Degradação controlada</b></td><td>Com o <code>ingressos-service</code> fora do ar, a compra não falha: o pedido fica guardado como PENDENTE e o Gateway responde <b>202 Accepted</b>. O frontend avisa o usuário e atualiza “Meus pedidos” sozinho. Telas que dependem do serviço caído mostram 503 com mensagem clara.</td></tr>
+  <tr><td><b>Reprocessamento</b></td><td>Uma tarefa em segundo plano no <code>pedidos-service</code> busca, a cada 15 s, pedidos PENDENTES com mais de 30 s e chama a emissão de novo com o mesmo ID (seguro pela idempotência). As transições usam <code>WHERE status = 'PENDENTE'</code>, então um pedido nunca é fechado duas vezes. No Cloud Run o serviço tem CPU sempre alocada e uma instância mínima.</td></tr>
+</table>
+<p>A plataforma completa a estratégia: o Cloud Run substitui instâncias que caem (a JVM sai em caso de falta de
+memória), escala com a carga e só envia tráfego a uma revisão nova depois que ela sobe. Na parada, os
+serviços terminam as chamadas em andamento.</p>
+<p><b>Demonstração.</b> A variável <code>FALHA_SIMULADA_PERCENTUAL</code>, alterada no console do Cloud Run (ou por
+<code>infra/gcp/04-simular-falha.sh</code>), faz o <code>ingressos-service</code> recusar essa porcentagem das chamadas
+com <code>UNAVAILABLE</code>. Com 100%, as compras ficam PENDENTES e o Cloud Logging mostra as tentativas e a
+abertura do disjuntor; voltando a 0%, o reprocessador confirma os pedidos sozinho. Com 50%, as retentativas
+resolvem as falhas e as compras são confirmadas normalmente. O cenário foi validado localmente: 4 compras
+durante a queda viraram PENDENTE (a 4ª recusada em 52 ms pelo disjuntor aberto) e todas foram confirmadas
+segundos após o serviço voltar; duas chamadas com o mesmo pedido devolveram os mesmos ingressos e baixaram o
+estoque uma única vez.</p>
+
+<h2>5. Contêineres, build e configuração</h2>
+<p>Cada componente tem o seu <code>Dockerfile</code> multi-stage. Nos quatro componentes Java, o primeiro estágio
+compila com Maven sobre o JDK 21 e o último contém só o JRE 21 em Alpine: sem compilador, Maven ou código-fonte, e
+executando como usuário sem privilégios. As dependências ficam numa camada separada do jar do serviço (no Gateway,
+o jar do Spring Boot é aberto em camadas), então uma mudança de código só reenvia a última camada. O estágio de
+build é idêntico nos quatro arquivos: no Cloud Build, as imagens são construídas em sequência e o Maven roda uma
+única vez. A JVM é ajustada para contêiner (<code>MaxRAMPercentage=75</code>, GC serial,
+<code>ExitOnOutOfMemoryError</code>). O frontend usa a imagem <i>nginx-unprivileged</i> em Alpine, com a
+configuração gerada por modelo a partir de <code>PORT</code> e <code>GATEWAY_URL</code>.</p>
+<p>A configuração é feita só por variáveis de ambiente, definidas no painel do Cloud Run (aba “Variáveis e
+secrets”): a instância do Cloud SQL e o nome do banco de cada serviço, as URLs HTTPS dos serviços de que cada um
+depende e os parâmetros de resiliência. A senha do banco e a chave do JWT vêm do Secret Manager. As tabelas são
+criadas pelas migrações Flyway (<code>src/main/resources/db/migration</code>) quando cada serviço sobe.</p>
+<table>
+  <tr><th style="width:32%">Script (pasta infra/gcp)</th><th>Função</th></tr>
+  <tr><td><code>01-preparar-projeto.sh</code></td><td>APIs, Artifact Registry, Cloud SQL e bancos, segredos, conta de serviço e permissões</td></tr>
+  <tr><td><code>02-build.sh</code> + <code>cloudbuild.yaml</code></td><td>Build das 5 imagens no Cloud Build e publicação no Artifact Registry</td></tr>
+  <tr><td><code>03-deploy.sh</code></td><td>Implantação no Cloud Run na ordem das dependências, ligando as URLs</td></tr>
+  <tr><td><code>04-simular-falha.sh</code> · <code>05-remover-vms.sh</code></td><td>Injeção de falha para a demonstração · exclusão das VMs das fases anteriores</td></tr>
+</table>
+
+<h2>6. Endereços públicos (HTTPS) no Cloud Run</h2>
+<table>
+  <tr><th style="width:21%">Serviço</th><th style="width:15%">Protocolo</th><th>URL pública</th></tr>
+  <tr><td>frontend</td><td>HTTPS</td><td class="url">{{URL_FRONTEND}}</td></tr>
+  <tr><td>api-gateway</td><td>HTTPS (REST)</td><td class="url">{{URL_GATEWAY}}</td></tr>
+  <tr><td>usuarios-service</td><td>gRPC sobre HTTPS</td><td class="url">{{URL_USUARIOS}}</td></tr>
+  <tr><td>ingressos-service</td><td>gRPC sobre HTTPS</td><td class="url">{{URL_INGRESSOS}}</td></tr>
+  <tr><td>pedidos-service</td><td>gRPC sobre HTTPS</td><td class="url">{{URL_PEDIDOS}}</td></tr>
+</table>
+<p class="nota">O banco não tem endereço público: os serviços acessam o Cloud SQL pela conexão
+<code>{{CONEXAO_SQL}}</code>. A VM do Compute Engine usada nas fases anteriores foi excluída
+(<code>gcloud compute instances list</code> → <code>Listed 0 items</code>).</p>
+
+</body>
+</html>

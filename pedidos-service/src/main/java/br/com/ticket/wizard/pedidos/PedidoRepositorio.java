@@ -32,16 +32,20 @@ public class PedidoRepositorio {
         }
     }
 
-    public void confirmar(Connection conexao, UUID id, String eventoId, String nomeCategoria,
-                          long valorTotalCentavos, List<UUID> ingressoIds) throws SQLException {
+    // Só um pedido ainda PENDENTE muda de estado: se a requisição original e o
+    // reprocessador concluírem o mesmo pedido, o segundo não faz nada.
+    public boolean confirmar(Connection conexao, UUID id, String eventoId, String nomeCategoria,
+                             long valorTotalCentavos, List<UUID> ingressoIds) throws SQLException {
         String sql = "UPDATE pedidos SET status = 'CONFIRMADO', evento_id = ?, nome_categoria = ?, "
-                     + "valor_total_centavos = ? WHERE id = ?";
+                     + "valor_total_centavos = ? WHERE id = ? AND status = 'PENDENTE'";
         try (PreparedStatement ps = conexao.prepareStatement(sql)) {
             ps.setString(1, eventoId);
             ps.setString(2, nomeCategoria);
             ps.setLong(3, valorTotalCentavos);
             ps.setObject(4, id);
-            ps.executeUpdate();
+            if (ps.executeUpdate() == 0) {
+                return false;
+            }
         }
         try (PreparedStatement ps = conexao.prepareStatement(
                 "INSERT INTO pedido_ingressos (pedido_id, ingresso_id) VALUES (?, ?)")) {
@@ -52,14 +56,31 @@ public class PedidoRepositorio {
             }
             ps.executeBatch();
         }
+        return true;
     }
 
-    public void falhar(Connection conexao, UUID id, String motivo) throws SQLException {
+    public boolean falhar(Connection conexao, UUID id, String motivo) throws SQLException {
         try (PreparedStatement ps = conexao.prepareStatement(
-                "UPDATE pedidos SET status = 'FALHOU', motivo_falha = ? WHERE id = ?")) {
+                "UPDATE pedidos SET status = 'FALHOU', motivo_falha = ? WHERE id = ? AND status = 'PENDENTE'")) {
             ps.setString(1, motivo.length() > 255 ? motivo.substring(0, 255) : motivo);
             ps.setObject(2, id);
-            ps.executeUpdate();
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    public List<Pedido> listarPendentes(Connection conexao, int idadeMinimaSegundos, int limite) throws SQLException {
+        try (PreparedStatement ps = conexao.prepareStatement(
+                SELECT + "WHERE p.status = 'PENDENTE' AND p.criado_em < now() - make_interval(secs => ?) "
+                + "ORDER BY p.criado_em LIMIT ?")) {
+            ps.setInt(1, idadeMinimaSegundos);
+            ps.setInt(2, limite);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<Pedido> pedidos = new ArrayList<>();
+                while (rs.next()) {
+                    pedidos.add(mapear(rs));
+                }
+                return pedidos;
+            }
         }
     }
 

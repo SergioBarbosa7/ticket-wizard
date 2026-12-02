@@ -30,6 +30,10 @@
             <artifactId>contratos-grpc</artifactId>
         </dependency>
         <dependency>
+            <groupId>br.com.ticket.wizard</groupId>
+            <artifactId>cliente-grpc</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.grpc</groupId>
             <artifactId>grpc-netty-shaded</artifactId>
         </dependency>

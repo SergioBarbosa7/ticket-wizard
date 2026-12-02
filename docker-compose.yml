@@ -1,4 +1,5 @@
-# Requer um arquivo .env (copie de .env.example).
+# Ambiente local, equivalente ao do GCP: PostgreSQL no lugar do Cloud SQL e a rede do
+# compose no lugar das URLs do Cloud Run. Requer um arquivo .env (copie de .env.example).
 name: ticket-wizard
 
 x-servico-grpc: &servico-grpc
@@ -30,9 +31,7 @@ services:
     <<: *servico-grpc
     build:
       context: .
-      dockerfile: infra/Dockerfile.servico
-      args:
-        MODULO: usuarios-service
+      dockerfile: usuarios-service/Dockerfile
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/usuarios_db
       DB_USER: ticket
@@ -45,14 +44,14 @@ services:
     <<: *servico-grpc
     build:
       context: .
-      dockerfile: infra/Dockerfile.servico
-      args:
-        MODULO: ingressos-service
+      dockerfile: ingressos-service/Dockerfile
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/ingressos_db
       DB_USER: ticket
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       GRPC_PORT: 50051
+      # Demonstração de falhas: 0 = normal, 50 = intermitente, 100 = serviço caído.
+      FALHA_SIMULADA_PERCENTUAL: ${FALHA_INGRESSOS:-0}
     expose:
       - "50051"
 
@@ -60,9 +59,7 @@ services:
     <<: *servico-grpc
     build:
       context: .
-      dockerfile: infra/Dockerfile.servico
-      args:
-        MODULO: pedidos-service
+      dockerfile: pedidos-service/Dockerfile
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/pedidos_db
       DB_USER: ticket
@@ -75,7 +72,7 @@ services:
   api-gateway:
     build:
       context: .
-      dockerfile: infra/Dockerfile.gateway
+      dockerfile: api-gateway/Dockerfile
     restart: unless-stopped
     depends_on:
       - usuarios-service
@@ -95,8 +92,10 @@ services:
     restart: unless-stopped
     depends_on:
       - api-gateway
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
     ports:
-      - "${FRONTEND_PORT:-80}:80"
+      - "${FRONTEND_PORT:-80}:8080"
 
 volumes:
   pgdata:

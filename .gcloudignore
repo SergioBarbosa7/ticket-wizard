@@ -1,0 +1,11 @@
+# Arquivos enviados ao Cloud Build (gcloud builds submit). Fica de fora o que não
+# entra em nenhuma imagem.
+.git
+.gitignore
+.idea
+.vscode
+**/target/
+.env
+.env.*
+docs/
+*.md

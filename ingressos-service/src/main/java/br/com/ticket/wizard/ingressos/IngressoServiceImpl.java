@@ -18,6 +18,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,11 +30,14 @@ public class IngressoServiceImpl extends IngressoServiceGrpc.IngressoServiceImpl
     private final DataSource dataSource;
     private final CategoriaRepositorio categorias;
     private final IngressoRepositorio ingressos;
+    private final EmissaoRepositorio emissoes;
 
-    public IngressoServiceImpl(DataSource dataSource, CategoriaRepositorio categorias, IngressoRepositorio ingressos) {
+    public IngressoServiceImpl(DataSource dataSource, CategoriaRepositorio categorias, IngressoRepositorio ingressos,
+                               EmissaoRepositorio emissoes) {
         this.dataSource = dataSource;
         this.categorias = categorias;
         this.ingressos = ingressos;
+        this.emissoes = emissoes;
     }
 
     @Override
@@ -79,6 +84,12 @@ public class IngressoServiceImpl extends IngressoServiceGrpc.IngressoServiceImpl
         int quantidade = Validacao.quantidadeDoPedido(request.getQuantidade());
 
         EmitirIngressosResponse resposta = Transacao.executar(dataSource, conexao -> {
+            // Idempotência: o mesmo pedido_id nunca emite duas vezes. Uma chamada repetida
+            // (retentativa ou reprocessamento) recebe os ingressos da primeira emissão.
+            if (pedidoId != null && !emissoes.reservar(conexao, pedidoId, categoriaId, quantidade)) {
+                return repetirEmissao(conexao, pedidoId);
+            }
+
             var atualizada = categorias.baixarEstoque(conexao, categoriaId, quantidade);
 
             if (atualizada.isEmpty()) {
@@ -91,11 +102,15 @@ public class IngressoServiceImpl extends IngressoServiceGrpc.IngressoServiceImpl
             }
 
             Categoria categoria = atualizada.get();
+            long valorTotal = categoria.precoCentavos() * quantidade;
             List<UUID> ids = ingressos.inserir(conexao, categoriaId, usuarioId, pedidoId, quantidade);
+            if (pedidoId != null) {
+                emissoes.registrarValor(conexao, pedidoId, valorTotal);
+            }
             return EmitirIngressosResponse.newBuilder()
                                           .addAllIngressoIds(ids.stream().map(UUID::toString).toList())
                                           .setCategoria(paraProto(categoria))
-                                          .setValorTotalCentavos(categoria.precoCentavos() * quantidade)
+                                          .setValorTotalCentavos(valorTotal)
                                           .build();
         });
 
@@ -125,6 +140,19 @@ public class IngressoServiceImpl extends IngressoServiceGrpc.IngressoServiceImpl
         }
         responseObserver.onNext(resposta.build());
         responseObserver.onCompleted();
+    }
+
+    private EmitirIngressosResponse repetirEmissao(Connection conexao, UUID pedidoId) throws SQLException {
+        var emissao = emissoes.buscar(conexao, pedidoId).orElseThrow();
+        Categoria categoria = categorias.buscar(conexao, emissao.categoriaId()).orElseThrow();
+        List<UUID> ids = ingressos.idsDoPedido(conexao, pedidoId);
+        LOG.info("Emissão repetida do pedido {}: devolvendo os {} ingresso(s) já emitidos, sem baixar estoque",
+                 pedidoId, ids.size());
+        return EmitirIngressosResponse.newBuilder()
+                                      .addAllIngressoIds(ids.stream().map(UUID::toString).toList())
+                                      .setCategoria(paraProto(categoria))
+                                      .setValorTotalCentavos(emissao.valorTotalCentavos())
+                                      .build();
     }
 
     private static br.com.ticket.wizard.grpc.ingressos.Categoria paraProto(Categoria categoria) {

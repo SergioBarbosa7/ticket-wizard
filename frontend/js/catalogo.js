@@ -56,9 +56,18 @@ export function renderCatalogo(raiz) {
             corpo: { categoriaId: categoria.id, quantidade: textoParaInteiro(entrada.value) },
           });
           esvaziar(aviso);
-          aviso.append(el('p', { class: 'alerta alerta--sucesso', role: 'status' },
-            `Pedido ${pedido.status.toLowerCase()}: ${pedido.quantidade} ingresso(s) de ${categoria.nome} `
-            + `(${categoria.eventoId}) por ${formatarCentavos(pedido.valorTotalCentavos)}.`));
+          if (pedido.status === 'PENDENTE') {
+            // 202: o serviço de ingressos está fora do ar. O pedido ficou guardado e o
+            // pedidos-service conclui sozinho quando o serviço voltar.
+            aviso.append(el('p', { class: 'alerta alerta--aviso', role: 'status' },
+              `Pedido recebido e PENDENTE: o serviço de ingressos está indisponível agora. `
+              + `Seus ${pedido.quantidade} ingresso(s) de ${categoria.nome} serão emitidos automaticamente `
+              + `quando ele voltar. Acompanhe em "Meus pedidos".`));
+          } else {
+            aviso.append(el('p', { class: 'alerta alerta--sucesso', role: 'status' },
+              `Pedido ${pedido.status.toLowerCase()}: ${pedido.quantidade} ingresso(s) de ${categoria.nome} `
+              + `(${categoria.eventoId}) por ${formatarCentavos(pedido.valorTotalCentavos)}.`));
+          }
           await carregar();
         } catch (erro) {
           const daQuantidade = erro.erros.find((e) => e.campo === 'quantidade');

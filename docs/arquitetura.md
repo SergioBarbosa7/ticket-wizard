@@ -1,19 +1,24 @@
-# Arquitetura — Fase 2
+# Arquitetura — Fase 3
 
 ## Visão geral
 
-Quatro processos Java e um frontend estático, ligados assim:
+Quatro processos Java e um frontend estático, cada um numa imagem Docker e num serviço do
+Cloud Run. Os bancos ficam numa instância Cloud SQL para PostgreSQL 16.
 
 ```text
-Navegador ──HTTP/JSON──> frontend (nginx) ──/api──> api-gateway (Spring Boot)
-                                                         │ gRPC (Protobuf sobre HTTP/2)
-                              ┌──────────────────────────┼───────────────────────┐
-                              v                          v                       v
-                      usuarios-service           pedidos-service ──gRPC──> ingressos-service
-                              │                          │                       │
-                         usuarios_db                pedidos_db              ingressos_db
-                                         (PostgreSQL 16, um banco por serviço)
+Navegador ──HTTPS──> frontend (Cloud Run, nginx) ──HTTPS /api──> api-gateway (Cloud Run, Spring Boot)
+                                                                     │ gRPC sobre HTTPS (HTTP/2)
+                              ┌──────────────────────────────────────┼───────────────────────┐
+                              v                                      v                       v
+                      usuarios-service                       pedidos-service ──gRPC──> ingressos-service
+                              │                                      │                       │
+                         usuarios_db                            pedidos_db              ingressos_db
+                         (Cloud SQL para PostgreSQL 16: uma instância, um banco por serviço)
 ```
+
+Serviços gerenciados usados: Cloud Run (computação, HTTPS, escalonamento), Artifact Registry
+(imagens), Cloud Build (build das imagens), Cloud SQL (banco), Secret Manager (segredos),
+Cloud Logging (logs) e IAM (conta de serviço própria).
 
 ## Responsabilidades
 
@@ -52,12 +57,62 @@ um usuário fixo no Gateway seria dado estático. Assim o Gateway fica sem estad
 - **Senha.** PBKDF2-HMAC-SHA256 (600 000 iterações) do JDK, sal aleatório, comparação em tempo constante. Quando o
   e-mail não existe, a senha é conferida contra um hash falso, para login inexistente e senha errada terem a mesma
   resposta e o mesmo tempo.
-- **Prazo em toda chamada gRPC** (15 s do Gateway, 10 s do pedidos ao ingressos), calculado por chamada.
+- **Prazo em toda chamada gRPC**, calculado por chamada: 8 s do Gateway, 25 s no `RealizarPedido` (que pode
+  esperar as retentativas internas) e 5 s por tentativa do pedidos ao ingressos.
 - **Pedido entre dois bancos, sem transação distribuída.** `PENDENTE` → chamada ao `ingressos-service` →
-  `CONFIRMADO` ou `FALHOU`. Recusa de negócio (estoque, categoria inexistente) fecha como `FALHOU` com o motivo;
-  falha de infraestrutura (timeout, serviço fora do ar) deixa `PENDENTE`, porque não dá para saber se emitiu.
-- **Segredos fora do repositório.** `.env` está no `.gitignore`; só o `.env.example` é versionado. A senha do banco
+  `CONFIRMADO` ou `FALHOU`. Recusa de negócio (estoque, categoria inexistente) fecha como `FALHOU` com o motivo.
+  Falha de infraestrutura (timeout, serviço fora do ar) deixa `PENDENTE`, e o `ReprocessadorDePedidos` conclui
+  depois (ver Resiliência).
+- **Segredos fora do repositório.** No GCP, a senha do banco e a chave JWT ficam no Secret Manager e entram
+  no Cloud Run como variáveis de ambiente. Localmente, `.env` está no `.gitignore`; só o `.env.example` é versionado. A senha do banco
   não tem valor padrão no código.
+
+## Resiliência
+
+O caminho crítico é a compra: Gateway → `pedidos-service` → `ingressos-service`. As peças, de fora para dentro:
+
+1. **Disjuntor** (`cliente-grpc/Disjuntor`). Um por serviço de destino, no Gateway e no `pedidos-service`.
+   Estados `FECHADO` → `ABERTO` (3 chamadas seguidas sem resposta; recusa na hora por 20 s) → `MEIO_ABERTO`
+   (libera uma chamada de teste) → `FECHADO`. Conta só falhas de infraestrutura: erro de negócio prova que o
+   serviço está de pé.
+2. **Retentativa com backoff exponencial e jitter** (`cliente-grpc/ChamadaResiliente`). Até 3 tentativas,
+   esperas de ~300 ms e ~600 ms (sorteadas entre 50% e 100%, para os clientes não repetirem juntos). Só em
+   `UNAVAILABLE` e `DEADLINE_EXCEEDED`, e só em operações idempotentes: leituras no Gateway e `EmitirIngressos`.
+   `RealizarPedido`, cadastro de usuário e de categoria não são repetidos pelo Gateway.
+3. **Idempotência da emissão.** Um timeout não diz se o servidor gravou ou não. Por isso `EmitirIngressos` usa o
+   `pedido_id` como chave: a transação começa com `INSERT INTO emissoes ... ON CONFLICT (pedido_id) DO NOTHING`.
+   Se a linha já existe, devolve os ingressos daquele pedido sem baixar estoque. Se outra transação estiver
+   emitindo o mesmo pedido, o `INSERT` espera por ela, então duas repetições simultâneas também não duplicam.
+4. **Degradação controlada.** Esgotadas as tentativas (ou com o disjuntor aberto), o pedido continua `PENDENTE`
+   e o Gateway responde **202 Accepted** em vez de erro. O frontend explica e a tela "Meus pedidos" se atualiza
+   sozinha enquanto houver pendentes.
+5. **Reprocessamento** (`pedidos-service/ReprocessadorDePedidos`). A cada 15 s busca pedidos `PENDENTE` com mais
+   de 30 s (índice parcial `idx_pedidos_pendentes`) e chama `EmitirIngressos` de novo, com o mesmo `pedido_id`.
+   As transições `PENDENTE → CONFIRMADO/FALHOU` têm `WHERE status = 'PENDENTE'`, então a requisição original e o
+   reprocessador nunca fecham o mesmo pedido duas vezes. No Cloud Run o serviço roda com CPU sempre alocada
+   (`--no-cpu-throttling`) e uma instância mínima, para a tarefa continuar entre requisições.
+6. **Plataforma.** O Cloud Run substitui instâncias que caem, escala por demanda e só manda tráfego para a revisão
+   nova depois que ela sobe. Na parada (SIGTERM) os serviços marcam a checagem de saúde gRPC como encerrada,
+   param o reprocessador e terminam as chamadas em andamento.
+
+`FALHA_SIMULADA_PERCENTUAL` (interceptor `FalhaSimulada`, em todos os serviços gRPC) recusa a porcentagem
+indicada das chamadas com `UNAVAILABLE`, para demonstrar tudo isso sem derrubar o serviço de verdade. A checagem
+de saúde nunca é afetada.
+
+## Implantação
+
+- **Imagens.** Um Dockerfile multi-stage por componente. Estágio de build igual nos quatro Java: no Cloud Build,
+  as imagens são construídas em sequência e o Maven roda uma vez. Execução em JRE 21 Alpine, sem root.
+- **gRPC no Cloud Run.** Serviços implantados com `--use-http2`: o Google termina o TLS na porta 443 e entrega
+  HTTP/2 sem TLS (h2c) na porta `$PORT` do contêiner. O cliente (`CanalGrpc`) usa TLS quando o endereço é
+  `https://...` ou termina em `:443`, e texto puro no compose.
+- **Banco.** Conector oficial do Cloud SQL (`postgres-socket-factory`): autentica com a conta de serviço do Cloud
+  Run e criptografa a conexão; a instância não precisa de IP liberado. Pool de 3 conexões por instância e até
+  2 instâncias por serviço, dentro do limite de 25 conexões do `db-f1-micro`.
+- **Frontend.** nginx faz o proxy de `/api/*` para a URL do Gateway (mesma origem para o navegador, sem CORS).
+  `PORT` e `GATEWAY_URL` entram pelo `envsubst` da imagem oficial.
+- **Configuração.** Só por variáveis de ambiente, editáveis no console do Cloud Run; os segredos vêm do
+  Secret Manager.
 
 ## Contratos
 
@@ -77,11 +132,14 @@ durante o build e **não** são copiadas para `src/`.
 1. O navegador envia `POST /api/pedidos` com `{categoriaId, quantidade}` e o Bearer token.
 2. O `FiltroJwt` valida o token e guarda o usuário no request; os DTOs são validados (400 se inválidos).
 3. `PedidosClient` converte o DTO em `RealizarPedidoRequest` (Protobuf) e chama `pedidos-service` por gRPC.
-4. O `pedidos-service` grava o pedido `PENDENTE` em `pedidos_db` e chama `ingressos-service.EmitirIngressos`.
-5. O `ingressos-service`, numa transação em `ingressos_db`, baixa o estoque e insere os ingressos.
+4. O `pedidos-service` grava o pedido `PENDENTE` em `pedidos_db` e chama `ingressos-service.EmitirIngressos`
+   com o `pedido_id` (disjuntor + até 3 tentativas).
+5. O `ingressos-service`, numa transação em `ingressos_db`, reserva a emissão do pedido, baixa o estoque e
+   insere os ingressos.
 6. O `pedidos-service` grava `CONFIRMADO` com os ids dos ingressos e responde.
-7. O Gateway converte a resposta Protobuf em JSON e devolve **201**. Se algum serviço respondeu erro, o status
-   gRPC vira o HTTP equivalente (409 estoque, 404 categoria, 503 serviço fora do ar...).
+7. O Gateway converte a resposta Protobuf em JSON e devolve **201**. Se o `ingressos-service` não respondeu,
+   devolve **202** com o pedido `PENDENTE`, que o reprocessador conclui depois. Erros de negócio viram o HTTP
+   equivalente (409 estoque, 404 categoria).
 
 ## Esquema dos bancos
 
@@ -93,11 +151,13 @@ usuarios(id uuid PK, nome, email UNIQUE, senha_hash, papel CHECK IN ('COMPRADOR'
 categorias(id uuid PK, evento_id, nome, preco_centavos CHECK > 0, quantidade_total,
            quantidade_disponivel CHECK entre 0 e total, criado_por, criado_em, UNIQUE (evento_id, nome))
 ingressos(id uuid PK, categoria_id FK, usuario_id, pedido_id, emitido_em)
+emissoes(pedido_id uuid PK, categoria_id FK, quantidade, valor_total_centavos, emitido_em)  -- idempotência (V2)
 
 -- pedidos_db
 pedidos(id uuid PK, usuario_id, categoria_id, evento_id, nome_categoria, quantidade,
         valor_total_centavos, status CHECK IN ('PENDENTE','CONFIRMADO','FALHOU'), motivo_falha, criado_em)
 pedido_ingressos(pedido_id FK, ingresso_id, PK (pedido_id, ingresso_id))
+-- índice parcial idx_pedidos_pendentes (criado_em) WHERE status = 'PENDENTE'  (V2)
 ```
 
 `pedidos` guarda `evento_id` e `nome_categoria` copiados na compra, porque o dono desses dados é o
@@ -105,11 +165,11 @@ pedido_ingressos(pedido_id FK, ingresso_id, PK (pedido_id, ingresso_id))
 
 ## Portas
 
-| Serviço             | Porta   | Exposição                                    |
-|---------------------|---------|----------------------------------------------|
-| `frontend` (nginx)  | `80`    | host / internet                              |
-| `api-gateway`       | `8080`  | host / internet                              |
-| `ingressos-service` | `50051` | rede interna do Compose                      |
-| `pedidos-service`   | `50052` | rede interna do Compose                      |
-| `usuarios-service`  | `50053` | rede interna do Compose                      |
-| PostgreSQL          | `5432`  | rede interna; `127.0.0.1:5433` no host       |
+| Serviço             | Cloud Run (externo)       | Contêiner          | Docker Compose                      |
+|---------------------|---------------------------|--------------------|-------------------------------------|
+| `frontend` (nginx)  | HTTPS 443                 | `$PORT` (8080)     | `80` no host                        |
+| `api-gateway`       | HTTPS 443                 | `$PORT` (8080)     | `8080` no host                      |
+| `ingressos-service` | HTTPS 443 (gRPC, HTTP/2)  | `$PORT` (8080)     | `50051`, rede interna               |
+| `pedidos-service`   | HTTPS 443 (gRPC, HTTP/2)  | `$PORT` (8080)     | `50052`, rede interna               |
+| `usuarios-service`  | HTTPS 443 (gRPC, HTTP/2)  | `$PORT` (8080)     | `50053`, rede interna               |
+| PostgreSQL          | Cloud SQL (conector)      | —                  | `5432` interna; `127.0.0.1:5433`    |

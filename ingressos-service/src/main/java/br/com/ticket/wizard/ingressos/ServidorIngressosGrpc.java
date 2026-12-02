@@ -1,6 +1,5 @@
 package br.com.ticket.wizard.ingressos;
 
-import br.com.ticket.wizard.base.Ambiente;
 import br.com.ticket.wizard.base.BancoDeDados;
 import br.com.ticket.wizard.base.ServidorGrpc;
 
@@ -11,8 +10,9 @@ public class ServidorIngressosGrpc {
 
     public static void main(String[] args) throws IOException, InterruptedException {
         DataSource dataSource = BancoDeDados.conectar("ingressos_db");
-        var servico = new IngressoServiceImpl(dataSource, new CategoriaRepositorio(), new IngressoRepositorio());
+        var servico = new IngressoServiceImpl(dataSource, new CategoriaRepositorio(), new IngressoRepositorio(),
+                                              new EmissaoRepositorio());
 
-        ServidorGrpc.executar("ingressos-service", Ambiente.inteiro("GRPC_PORT", 50051), servico);
+        ServidorGrpc.executar("ingressos-service", ServidorGrpc.porta(50051), servico);
     }
 }

@@ -1,6 +1,7 @@
 package br.com.ticket.wizard.gateway.config;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -13,7 +14,8 @@ import java.util.List;
 @ConfigurationProperties("gateway")
 public record GatewayProperties(@Valid @NotNull Jwt jwt,
                                 @Valid @NotNull Servicos servicos,
-                                @NotNull Cors cors) {
+                                @NotNull Cors cors,
+                                @Valid @NotNull Resiliencia resiliencia) {
 
     public record Jwt(@NotBlank String secret, @Positive long expiracaoSegundos) {
     }
@@ -22,5 +24,13 @@ public record GatewayProperties(@Valid @NotNull Jwt jwt,
     }
 
     public record Cors(List<String> origens) {
+    }
+
+    public record Resiliencia(@Min(1) int tentativas,
+                              @Positive long esperaInicialMs,
+                              @Min(1) int falhasParaAbrir,
+                              @Positive long segundosAberto,
+                              @Positive long prazoSegundos,
+                              @Positive long prazoPedidosSegundos) {
     }
 }
