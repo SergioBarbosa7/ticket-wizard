@@ -166,6 +166,7 @@ input:disabled { opacity: .6; }
 }
 .alerta--erro { background: var(--erro-fundo); border-color: var(--erro); color: var(--erro); display: flex; gap: .75rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .alerta--sucesso { background: var(--ok-fundo); border-color: var(--ok); color: var(--ok); }
+.alerta--aviso { background: var(--aviso-fundo); border-color: var(--aviso); color: var(--aviso); }
 form .alerta--erro { display: block; }
 
 /* ---------- Selos ---------- */

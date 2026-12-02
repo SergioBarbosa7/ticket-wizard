@@ -30,6 +30,20 @@ public class IngressoRepositorio {
         return ids;
     }
 
+    public List<UUID> idsDoPedido(Connection conexao, UUID pedidoId) throws SQLException {
+        try (PreparedStatement ps = conexao.prepareStatement(
+                "SELECT id FROM ingressos WHERE pedido_id = ? ORDER BY id")) {
+            ps.setObject(1, pedidoId);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<UUID> ids = new ArrayList<>();
+                while (rs.next()) {
+                    ids.add(rs.getObject("id", UUID.class));
+                }
+                return ids;
+            }
+        }
+    }
+
     public List<IngressoEmitido> listarPorUsuario(Connection conexao, UUID usuarioId) throws SQLException {
         String sql = "SELECT i.id, i.categoria_id, c.evento_id, c.nome, i.usuario_id, i.pedido_id, i.emitido_em "
                      + "FROM ingressos i JOIN categorias c ON c.id = i.categoria_id "

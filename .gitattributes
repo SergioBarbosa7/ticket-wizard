@@ -1,0 +1,13 @@
+# Scripts e arquivos lidos dentro de contêineres Linux: sempre LF, mesmo no Windows.
+*.sh text eol=lf
+mvnw text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.conf text eol=lf
+
+# Binários: nunca converter fim de linha.
+*.pdf binary
+*.png binary
+*.jar binary

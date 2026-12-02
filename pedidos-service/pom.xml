@@ -21,6 +21,10 @@
             <groupId>br.com.ticket.wizard</groupId>
             <artifactId>base-servicos</artifactId>
         </dependency>
+        <dependency>
+            <groupId>br.com.ticket.wizard</groupId>
+            <artifactId>cliente-grpc</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

@@ -11,6 +11,7 @@
 
     <modules>
         <module>contratos-grpc</module>
+        <module>cliente-grpc</module>
         <module>base-servicos</module>
         <module>usuarios-service</module>
         <module>ingressos-service</module>
@@ -32,6 +33,7 @@
         <maven.dependency.plugin.version>3.8.1</maven.dependency.plugin.version>
         <spring.boot.version>3.5.16</spring.boot.version>
         <jjwt.version>0.13.0</jjwt.version>
+        <cloud.sql.socket.factory.version>1.28.4</cloud.sql.socket.factory.version>
     </properties>
 
     <dependencyManagement>
@@ -47,6 +49,16 @@
                 <groupId>br.com.ticket.wizard</groupId>
                 <artifactId>contratos-grpc</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>br.com.ticket.wizard</groupId>
+                <artifactId>cliente-grpc</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.cloud.sql</groupId>
+                <artifactId>postgres-socket-factory</artifactId>
+                <version>${cloud.sql.socket.factory.version}</version>
             </dependency>
             <dependency>
                 <groupId>br.com.ticket.wizard</groupId>
@@ -67,6 +79,16 @@
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId>
                 <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-services</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-api</artifactId>
+                <version>${grpc.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.grpc</groupId>

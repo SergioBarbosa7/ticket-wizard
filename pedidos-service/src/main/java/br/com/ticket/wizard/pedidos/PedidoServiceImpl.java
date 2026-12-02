@@ -3,45 +3,31 @@ package br.com.ticket.wizard.pedidos;
 import br.com.ticket.wizard.base.Tempo;
 import br.com.ticket.wizard.base.Transacao;
 import br.com.ticket.wizard.base.Validacao;
-import br.com.ticket.wizard.grpc.ingressos.EmitirIngressosRequest;
-import br.com.ticket.wizard.grpc.ingressos.EmitirIngressosResponse;
-import br.com.ticket.wizard.grpc.ingressos.IngressoServiceGrpc;
 import br.com.ticket.wizard.grpc.pedidos.ListarPedidosRequest;
 import br.com.ticket.wizard.grpc.pedidos.ListarPedidosResponse;
 import br.com.ticket.wizard.grpc.pedidos.PedidoServiceGrpc;
 import br.com.ticket.wizard.grpc.pedidos.RealizarPedidoRequest;
 import br.com.ticket.wizard.grpc.pedidos.StatusPedido;
-import io.grpc.Status;
-import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 public class PedidoServiceImpl extends PedidoServiceGrpc.PedidoServiceImplBase {
 
     private static final Logger LOG = LoggerFactory.getLogger(PedidoServiceImpl.class);
 
-    private static final long PRAZO_INGRESSOS_SEGUNDOS = 10;
-
-    // Erros em que o ingressos-service recusou o pedido de forma definitiva: nada foi emitido.
-    private static final Set<Status.Code> RECUSAS_DE_NEGOCIO = Set.of(
-            Status.Code.INVALID_ARGUMENT, Status.Code.NOT_FOUND, Status.Code.FAILED_PRECONDITION);
-
     private final DataSource dataSource;
     private final PedidoRepositorio pedidos;
-    private final IngressoServiceGrpc.IngressoServiceBlockingStub ingressos;
+    private final ProcessadorDePedidos processador;
 
-    public PedidoServiceImpl(DataSource dataSource, PedidoRepositorio pedidos,
-                             IngressoServiceGrpc.IngressoServiceBlockingStub ingressos) {
+    public PedidoServiceImpl(DataSource dataSource, PedidoRepositorio pedidos, ProcessadorDePedidos processador) {
         this.dataSource = dataSource;
         this.pedidos = pedidos;
-        this.ingressos = ingressos;
+        this.processador = processador;
     }
 
     @Override
@@ -53,51 +39,18 @@ public class PedidoServiceImpl extends PedidoServiceGrpc.PedidoServiceImplBase {
         UUID pedidoId = UUID.randomUUID();
 
         // 1. Registra o pedido como PENDENTE, em transação própria já confirmada. Não há
-        //    transação distribuída entre os dois bancos; se o processo cair daqui em diante,
-        //    o pedido continua visível como PENDENTE em vez de sumir.
-        Transacao.executar(dataSource, conexao -> {
+        //    transação distribuída entre os dois bancos: se o ingressos-service não responder,
+        //    o pedido continua guardado como PENDENTE e o ReprocessadorDePedidos o conclui depois.
+        Pedido pendente = Transacao.executar(dataSource, conexao -> {
             pedidos.inserirPendente(conexao, pedidoId, usuarioId, categoriaId, quantidade);
-            return null;
-        });
-
-        EmitirIngressosResponse emissao;
-        try {
-            emissao = ingressos.withDeadlineAfter(PRAZO_INGRESSOS_SEGUNDOS, TimeUnit.SECONDS)
-                               .emitirIngressos(EmitirIngressosRequest.newBuilder()
-                                                                      .setCategoriaId(categoriaId.toString())
-                                                                      .setUsuarioId(usuarioId.toString())
-                                                                      .setQuantidade(quantidade)
-                                                                      .setPedidoId(pedidoId.toString())
-                                                                      .build());
-        } catch (StatusRuntimeException erro) {
-            Status status = erro.getStatus();
-            if (RECUSAS_DE_NEGOCIO.contains(status.getCode())) {
-                String motivo = status.getDescription() == null ? status.getCode().name() : status.getDescription();
-                Transacao.executar(dataSource, conexao -> {
-                    pedidos.falhar(conexao, pedidoId, motivo);
-                    return null;
-                });
-                LOG.info("Pedido {} recusado pelo ingressos-service: {}", pedidoId, motivo);
-            } else {
-                // Timeout ou serviço fora do ar: não dá para saber se emitiu. Fica PENDENTE.
-                LOG.warn("Pedido {} sem resposta definitiva do ingressos-service: {}", pedidoId, status);
-            }
-            throw status.getCode() == Status.Code.UNAVAILABLE || status.getCode() == Status.Code.DEADLINE_EXCEEDED
-                    ? Status.UNAVAILABLE.withDescription("Serviço de ingressos indisponível. Tente novamente.")
-                                        .asRuntimeException()
-                    : status.asRuntimeException();
-        }
-
-        List<UUID> ingressoIds = emissao.getIngressoIdsList().stream().map(UUID::fromString).toList();
-        Pedido confirmado = Transacao.executar(dataSource, conexao -> {
-            pedidos.confirmar(conexao, pedidoId, emissao.getCategoria().getEventoId(),
-                              emissao.getCategoria().getNome(), emissao.getValorTotalCentavos(), ingressoIds);
             return pedidos.buscar(conexao, pedidoId).orElseThrow();
         });
-        LOG.info("Pedido {} confirmado: {} ingresso(s), total {}c", pedidoId, quantidade,
-                 confirmado.valorTotalCentavos());
+        LOG.info("Pedido {} registrado como PENDENTE: categoria={}, quantidade={}", pedidoId, categoriaId, quantidade);
 
-        responseObserver.onNext(paraProto(confirmado));
+        // 2. Emite os ingressos (com retentativas). CONFIRMADO, PENDENTE ou erro de negócio.
+        Pedido resultado = processador.processar(pendente, true);
+
+        responseObserver.onNext(paraProto(resultado));
         responseObserver.onCompleted();
     }
 

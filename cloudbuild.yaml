@@ -1,0 +1,51 @@
+# Build das cinco imagens no Cloud Build e publicação no Artifact Registry.
+# Disparado por ./infra/gcp/02-build.sh, que preenche as substituições.
+#
+# As imagens Java são construídas em sequência na mesma máquina: o estágio de build
+# (compilação Maven do reator inteiro) é idêntico nos quatro Dockerfiles, então só o
+# primeiro compila e os outros reaproveitam a camada em cache.
+
+substitutions:
+  _REGISTRO: southamerica-east1-docker.pkg.dev/PROJETO/ticket-wizard
+  _TAG: latest
+
+options:
+  env:
+    - DOCKER_BUILDKIT=1
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: usuarios-service
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "usuarios-service/Dockerfile",
+           "-t", "${_REGISTRO}/usuarios-service:${_TAG}", "."]
+
+  - id: ingressos-service
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "ingressos-service/Dockerfile",
+           "-t", "${_REGISTRO}/ingressos-service:${_TAG}", "."]
+
+  - id: pedidos-service
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "pedidos-service/Dockerfile",
+           "-t", "${_REGISTRO}/pedidos-service:${_TAG}", "."]
+
+  - id: api-gateway
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "api-gateway/Dockerfile",
+           "-t", "${_REGISTRO}/api-gateway:${_TAG}", "."]
+
+  - id: frontend
+    name: gcr.io/cloud-builders/docker
+    waitFor: ["-"]
+    args: ["build", "-t", "${_REGISTRO}/frontend:${_TAG}", "frontend"]
+
+# Envia as imagens ao Artifact Registry ao final do build.
+images:
+  - ${_REGISTRO}/usuarios-service:${_TAG}
+  - ${_REGISTRO}/ingressos-service:${_TAG}
+  - ${_REGISTRO}/pedidos-service:${_TAG}
+  - ${_REGISTRO}/api-gateway:${_TAG}
+  - ${_REGISTRO}/frontend:${_TAG}
+
+timeout: 1800s

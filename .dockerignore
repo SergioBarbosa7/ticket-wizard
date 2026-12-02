@@ -1,7 +1,16 @@
+# Contexto do build das imagens Java (raiz do repositório). Fica de fora tudo o que
+# não é código Java/Maven: menos bytes enviados e o cache do estágio de build não
+# é invalidado por mudanças em documentação, frontend, scripts ou nos Dockerfiles.
 .git
 .idea
+.vscode
 **/target
 .env
-docs
-README.md
 .env.*
+docs
+infra
+frontend
+*.md
+**/Dockerfile
+docker-compose*.yml
+cloudbuild.yaml

@@ -3,13 +3,22 @@ spring:
     name: api-gateway
 
 server:
-  port: 8080
+  # O Cloud Run informa a porta na variável PORT; localmente fica 8080.
+  port: ${PORT:8080}
+  # No SIGTERM do Cloud Run, termina as requisições em andamento antes de sair.
+  shutdown: graceful
+  # O Cloud Run termina o HTTPS e repassa X-Forwarded-*.
+  forward-headers-strategy: framework
 
 management:
   endpoints:
     web:
       exposure:
         include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
 
 gateway:
   jwt:
@@ -17,9 +26,20 @@ gateway:
     secret: ${JWT_SECRET}
     expiracao-segundos: ${JWT_EXPIRACAO_SEGUNDOS:3600}
   servicos:
+    # Local: host:porta. Cloud Run: a URL https://<servico>-<hash>.<regiao>.run.app do serviço.
     usuarios: ${USUARIOS_SERVICE_HOST:localhost:50053}
     ingressos: ${INGRESSOS_SERVICE_HOST:localhost:50051}
     pedidos: ${PEDIDOS_SERVICE_HOST:localhost:50052}
   cors:
     # Só para desenvolver o frontend fora do nginx. Atrás do nginx a origem é a mesma.
     origens: ${CORS_ORIGINS:http://localhost:*,http://127.0.0.1:*}
+  resiliencia:
+    # Retentativas automáticas (só em operações idempotentes) com backoff exponencial.
+    tentativas: ${RETENTATIVAS_MAX:3}
+    espera-inicial-ms: ${RETENTATIVA_ESPERA_INICIAL_MS:300}
+    # Disjuntor: abre depois de N chamadas seguidas sem resposta e fica aberto por X segundos.
+    falhas-para-abrir: ${DISJUNTOR_FALHAS_PARA_ABRIR:3}
+    segundos-aberto: ${DISJUNTOR_SEGUNDOS_ABERTO:20}
+    # Prazo (deadline) de cada chamada gRPC.
+    prazo-segundos: ${GRPC_PRAZO_SEGUNDOS:8}
+    prazo-pedidos-segundos: ${GRPC_PRAZO_PEDIDOS_SEGUNDOS:25}

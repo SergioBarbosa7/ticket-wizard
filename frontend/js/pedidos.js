@@ -9,9 +9,14 @@ export function renderPedidos(raiz) {
   const lista = el('div', { class: 'lista' });
   raiz.append(cabecalhoDaSecao('Meus pedidos', carregar), lista);
 
-  async function carregar() {
-    esvaziar(lista);
-    lista.append(carregando('Carregando pedidos…'));
+  let temporizador = null;
+
+  async function carregar({ silencioso = false } = {}) {
+    clearTimeout(temporizador);
+    if (!silencioso) {
+      esvaziar(lista);
+      lista.append(carregando('Carregando pedidos…'));
+    }
     try {
       const pedidos = await chamar('GET', '/api/pedidos');
       esvaziar(lista);
@@ -20,6 +25,13 @@ export function renderPedidos(raiz) {
         return;
       }
       pedidos.forEach((pedido) => lista.append(cartaoDoPedido(pedido)));
+      // Pedido PENDENTE é concluído em segundo plano pelo pedidos-service: enquanto houver
+      // algum, a lista se atualiza sozinha (e para quando o usuário sai da tela).
+      if (pedidos.some((pedido) => pedido.status === 'PENDENTE')) {
+        temporizador = setTimeout(() => {
+          if (lista.isConnected) carregar({ silencioso: true });
+        }, 5000);
+      }
     } catch (erro) {
       esvaziar(lista);
       lista.append(falha(erro, carregar));
@@ -39,6 +51,9 @@ export function renderPedidos(raiz) {
         el('div', {}, el('dt', {}, 'Total'), el('dd', {}, formatarCentavos(pedido.valorTotalCentavos))),
         el('div', {}, el('dt', {}, 'Feito em'), el('dd', {}, formatarDataHora(pedido.criadoEm)))),
       pedido.motivoFalha ? el('p', { class: 'alerta alerta--erro' }, `Motivo: ${pedido.motivoFalha}`) : null,
+      pedido.status === 'PENDENTE'
+        ? el('p', { class: 'alerta alerta--aviso' }, 'Aguardando o serviço de ingressos. Será concluído automaticamente.')
+        : null,
       ids.length > 0
         ? el('details', {}, el('summary', {}, `${ids.length} ingresso(s) emitido(s)`),
           el('ul', { class: 'ids' }, ids.map((id) => el('li', { class: 'mono' }, id))))
